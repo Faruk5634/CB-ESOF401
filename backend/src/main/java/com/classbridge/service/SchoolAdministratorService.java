@@ -229,6 +229,12 @@ public class SchoolAdministratorService {
     @Transactional(readOnly = true)
     public PageResponse<SchoolAdministratorSummaryResponse> getAdministrators(String query, UserRole role, SchoolLevel educationLevel,
                                                                               Long schoolId, int page, int size) {
+        return getAdministrators(query, role, educationLevel, schoolId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<SchoolAdministratorSummaryResponse> getAdministrators(String query, UserRole role, SchoolLevel educationLevel,
+                                                                              Long schoolId, Boolean active, int page, int size) {
         if (page < 0) throw new IllegalArgumentException("Page index must not be less than zero.");
         if (size < 1) throw new IllegalArgumentException("Page size must be at least 1.");
         if (role != null && !ADMINISTRATOR_ROLES.contains(role)) {
@@ -237,7 +243,8 @@ public class SchoolAdministratorService {
         Collection<UserRole> roles = role == null ? ADMINISTRATOR_ROLES : EnumSet.of(role);
         Collection<SchoolLevel> levels = educationLevel == null ? EnumSet.allOf(SchoolLevel.class) : EnumSet.of(educationLevel);
         Page<SchoolAdministratorSummaryResponse> result = staffProfileRepository.findSchoolAdministrators(
-                roles, educationLevel == null, levels, schoolId == null, schoolId == null ? 0L : schoolId,
+                roles, active == null, Boolean.TRUE.equals(active),
+                educationLevel == null, levels, schoolId == null, schoolId == null ? 0L : schoolId,
                 StringUtils.hasText(query) ? query.trim() : "", PageRequest.of(page, Math.min(100, size)));
         return new PageResponse<>(result.getContent(), result.getNumber(), result.getSize(), result.getTotalElements(), result.getTotalPages());
     }

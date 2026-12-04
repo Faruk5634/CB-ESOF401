@@ -98,6 +98,7 @@ export default function App() {
         if (!active) return
         sessionStorage.removeItem(TOKEN_KEY)
         setAuthStage('anonymous')
+        setSessionMessage('Your session expired. Please sign in again to continue.')
       })
     return () => { active = false }
   }, [])
@@ -147,7 +148,7 @@ export default function App() {
     setSessionMessage('')
   }
 
-  const endTeacherSession = useCallback(() => {
+  const endTeacherSession = useCallback((message?: string) => {
     const token = sessionStorage.getItem(TOKEN_KEY)
     if (token) invalidateCachedGetRequests('Bearer ' + token)
     sessionStorage.removeItem(TOKEN_KEY)
@@ -156,10 +157,10 @@ export default function App() {
     setEntryRoute({ portal: 'campus', role: 'TEACHER' })
     window.history.replaceState({ classBridgeEntryDepth: 0 }, '', '#campus/teacher')
     setLoginError('')
-    setSessionMessage('')
+    setSessionMessage(message ?? '')
   }, [])
 
-  const endMemberSession = useCallback(() => {
+  const endMemberSession = useCallback((message?: string) => {
     const role = memberSession?.profile.role ?? selectedRole ?? 'STUDENT'
     const token = sessionStorage.getItem(TOKEN_KEY)
     if (token) invalidateCachedGetRequests('Bearer ' + token)
@@ -169,10 +170,10 @@ export default function App() {
     setEntryRoute({ portal: 'campus', role })
     window.history.replaceState({ classBridgeEntryDepth: 0 }, '', entryHash({ portal: 'campus', role }))
     setLoginError('')
-    setSessionMessage('')
+    setSessionMessage(message ?? '')
   }, [memberSession, selectedRole])
 
-  const endManagementSession = useCallback(() => {
+  const endManagementSession = useCallback((message?: string) => {
     const token = sessionStorage.getItem(TOKEN_KEY)
     if (token) invalidateCachedGetRequests('Bearer ' + token)
     sessionStorage.removeItem(TOKEN_KEY)
@@ -181,7 +182,7 @@ export default function App() {
     setEntryRoute({ portal: 'management', role: null })
     window.history.replaceState({ classBridgeEntryDepth: 0 }, '', '#management')
     setLoginError('')
-    setSessionMessage('')
+    setSessionMessage(message ?? '')
   }, [])
 
   async function handleSignIn(username: string, password: string) {
@@ -278,7 +279,7 @@ export default function App() {
         token={managementSession.accessToken}
         profile={managementSession.profile}
         onToggleTheme={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
-        onSignOut={endManagementSession}
+        onSignOut={() => endManagementSession()}
         onSessionExpired={endManagementSession}
       />
     )
@@ -291,7 +292,7 @@ export default function App() {
         token={teacherSession.accessToken}
         profile={teacherSession.profile}
         onToggleTheme={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
-        onSignOut={endTeacherSession}
+        onSignOut={() => endTeacherSession()}
         onSessionExpired={endTeacherSession}
       />
     )
@@ -305,7 +306,7 @@ export default function App() {
           token={memberSession.accessToken}
           profile={memberSession.profile}
           onToggleTheme={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
-          onSignOut={endMemberSession}
+          onSignOut={() => endMemberSession()}
           onSessionExpired={endMemberSession}
         />
       )
@@ -316,7 +317,7 @@ export default function App() {
         token={memberSession.accessToken}
         profile={{ ...memberSession.profile, role: 'PARENT' }}
         onToggleTheme={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
-        onSignOut={endMemberSession}
+        onSignOut={() => endMemberSession()}
         onSessionExpired={endMemberSession}
       />
     )

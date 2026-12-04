@@ -54,6 +54,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST,
                     "/api/auth/password-reset/request",
                     "/api/auth/password-reset/confirm").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/username/availability").hasAnyRole("SUPERADMIN", "SCHOOL_ADMIN", "SCHOOL_VICE_ADMIN")
                 .requestMatchers("/api/superadmin/**").hasRole("SUPERADMIN")
                 .requestMatchers("/api/school-admin/**").hasAnyRole("SCHOOL_ADMIN", "SCHOOL_VICE_ADMIN")
                 .requestMatchers("/api/announcements", "/api/announcements/**").hasAnyRole("SCHOOL_ADMIN", "SCHOOL_VICE_ADMIN", "TEACHER")

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import AnnouncementsPanel from './AnnouncementsPanel'
 import type { ThemeMode } from './LoginExperience'
 import { fetchCached } from './apiClient'
+import { SessionExpiredDialog, SignOutConfirmDialog } from './SessionDialogs'
 import './CampusMemberWorkspace.css'
 
 type Role = 'PARENT' | 'STUDENT'
@@ -10,7 +11,7 @@ type AvatarType = 'INITIALS' | 'ANIMAL' | 'PHOTO'
 type Appearance = { avatarType: AvatarType; animal: string | null; imageDataUrl: string | null }
 type View = 'today' | 'announcements' | 'profile'
 type ContactUpdate = Pick<Profile, 'email' | 'emailVerified' | 'phoneNumber'>
-type Props = { theme: ThemeMode; token: string; profile: Profile; onToggleTheme: () => void; onSignOut: () => void; onSessionExpired: () => void; onAppearanceChange?: (appearance: Appearance) => void; onProfileChange?: (profile: ContactUpdate) => void; initialAppearance?: Appearance; onReturnHome?: () => void; onOpenMessages?: () => void; onOpenAnnouncements?: () => void; embedded?: boolean }
+type Props = { theme: ThemeMode; token: string; profile: Profile; onToggleTheme: () => void; onSignOut: () => void; onSessionExpired: (message?: string) => void; onAppearanceChange?: (appearance: Appearance) => void; onProfileChange?: (profile: ContactUpdate) => void; initialAppearance?: Appearance; onReturnHome?: () => void; onOpenMessages?: () => void; onOpenAnnouncements?: () => void; embedded?: boolean }
 
 const viewHash = (view: View, role: Role) => `#campus/${role.toLowerCase()}${view === 'today' ? '' : '/' + view}`
 function readView(): View {
@@ -70,6 +71,7 @@ export default function CampusMemberWorkspace({ theme, token, profile, onToggleT
   const [successToast, setSuccessToast] = useState('')
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const [confirmSignOut, setConfirmSignOut] = useState(false)
+  const [sessionExpired, setSessionExpired] = useState(false)
   const [appearanceLoading, setAppearanceLoading] = useState(true)
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const toastTimer = useRef<number | null>(null)
@@ -109,9 +111,11 @@ export default function CampusMemberWorkspace({ theme, token, profile, onToggleT
   }, [])
 
   const handleApiError = useCallback((error: unknown) => {
-    if (error instanceof ApiError && error.status === 401) onSessionExpired()
-    else notifyError(errorMessage(error))
-  }, [notifyError, onSessionExpired])
+    if (error instanceof ApiError && error.status === 401) {
+      if (embedded) onSessionExpired()
+      else setSessionExpired(true)
+    } else notifyError(errorMessage(error))
+  }, [embedded, notifyError, onSessionExpired])
 
   useEffect(() => {
     const sync = () => setView(readView())
@@ -312,6 +316,21 @@ export default function CampusMemberWorkspace({ theme, token, profile, onToggleT
 
     {errorToast && <div className="member-error-toast" role="alert"><img src="/images/beaver-error-cutout.png" alt="" /><div><strong>Something went wrong</strong><p>{errorToast}</p></div><button aria-label="Dismiss error" onClick={dismissErrorToast} type="button">×</button></div>}
     {successToast && <div className="member-success-toast" role="status" aria-live="polite"><img src="/images/beaver-success-cutout.png" alt="" /><div><strong>All set!</strong><p>{successToast}</p></div><button aria-label="Dismiss success message" onClick={dismissSuccessToast} type="button">×</button></div>}
-    {confirmSignOut && <div className="member-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmSignOut(false) }} role="presentation"><section className="member-confirm-card member-signout-confirm-card" aria-labelledby="member-signout-title" aria-modal="true" role="dialog"><button className="member-signout-close" onClick={() => setConfirmSignOut(false)} type="button" aria-label="Close">×</button><img src="/images/beaver-signout-cutout.png" alt="ClassBridge beaver looks unsure about leaving" /><p className="member-kicker">BEFORE YOU HEAD OUT</p><h2 id="member-signout-title">Ready to leave?</h2><p>You can come back to your school space whenever you’re ready.</p><div><button className="member-text-action" onClick={() => setConfirmSignOut(false)} type="button">Stay here</button><button className="member-primary-action" onClick={onSignOut} type="button">Sign out</button></div></section></div>}
+    {confirmSignOut && <SignOutConfirmDialog
+      titleId="member-signout-title"
+      name={greetingName}
+      description={profile.role === 'PARENT'
+        ? 'You can come back to your family space whenever you’re ready.'
+        : 'You can come back to your school space whenever you’re ready.'}
+      onCancel={() => setConfirmSignOut(false)}
+      onConfirm={() => { setConfirmSignOut(false); onSignOut() }}
+    />}
+    {!embedded && sessionExpired && <SessionExpiredDialog
+      titleId="member-session-expired-title"
+      description={profile.role === 'PARENT'
+        ? 'Your session ended automatically for security. Sign in again to continue to your family workspace.'
+        : 'Your session ended automatically for security. Sign in again to continue to your school workspace.'}
+      onConfirm={() => onSessionExpired('Your session expired. Please sign in again to continue.')}
+    />}
   </main>
 }

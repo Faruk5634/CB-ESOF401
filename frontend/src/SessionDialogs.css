@@ -1,0 +1,318 @@
+.cb-session-dialog-backdrop {
+  --cb-surface: #fffdf8;
+  --cb-panel: #faf8f2;
+  --cb-ink: #27323a;
+  --cb-muted: #748087;
+  --cb-faint: #929b9f;
+  --cb-line: #e3e2dc;
+  --cb-accent: #78638b;
+  --cb-accent-dark: #5d4a73;
+  --cb-accent-soft: #f0ebf2;
+  position: fixed;
+  z-index: 1100;
+  inset: 0;
+  display: grid;
+  overflow-y: auto;
+  place-items: center;
+  padding: 22px;
+  background: rgb(18 25 31 / 55%);
+  backdrop-filter: blur(5px);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+html[data-theme="dark"] .cb-session-dialog-backdrop {
+  --cb-surface: #27343c;
+  --cb-panel: #2d3941;
+  --cb-ink: #f1f0e8;
+  --cb-muted: #bec8c5;
+  --cb-faint: #91a09e;
+  --cb-line: #40515a;
+  --cb-accent: #c3add3;
+  --cb-accent-dark: #d4c4df;
+  --cb-accent-soft: #403746;
+}
+.cb-session-dialog-backdrop *,
+.cb-session-dialog-backdrop *::before,
+.cb-session-dialog-backdrop *::after {
+  box-sizing: border-box;
+}
+.cb-session-dialog {
+  display: grid;
+  width: min(100%, 690px);
+  grid-template-columns: minmax(190px, .78fr) minmax(0, 1.55fr);
+  overflow: hidden;
+  border: 1px solid var(--cb-line);
+  border-radius: 10px 20px 10px 20px;
+  color: var(--cb-ink);
+  background: var(--cb-surface);
+  box-shadow: 0 26px 80px rgb(0 0 0 / 28%);
+  text-align: left;
+}
+.cb-session-dialog-guide {
+  position: relative;
+  display: flex;
+  min-height: 310px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-right: 1px solid var(--cb-line);
+  background: radial-gradient(ellipse at 50% 46%, color-mix(in srgb,var(--cb-accent),transparent 82%), transparent 61%), linear-gradient(155deg,var(--cb-accent-soft),var(--cb-panel));
+}
+.cb-session-dialog-eyebrow {
+  margin: 0;
+  color: var(--cb-accent);
+  font-size: 8px;
+  font-weight: 850;
+  letter-spacing: .15em;
+  text-transform: uppercase;
+}
+.cb-session-dialog-guide > .cb-session-dialog-eyebrow {
+  position: absolute;
+  top: 22px;
+  color: var(--cb-accent-dark);
+  text-align: center;
+}
+.cb-session-dialog-mascot {
+  position: relative;
+  width: min(88%, 185px);
+  height: 218px;
+  margin-top: 18px;
+}
+.cb-session-dialog-mascot img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 9px 10px rgb(35 45 48 / 13%));
+  transition: opacity .2s ease, transform .25s ease;
+}
+.cb-session-dialog-mascot .cb-pose-rest,
+.cb-session-dialog-mascot .cb-pose-static {
+  opacity: 1;
+  transform: translateY(0);
+}
+.cb-session-dialog-mascot .cb-pose-hover {
+  opacity: 0;
+  transform: translateY(4px) scale(.98);
+}
+.cb-session-dialog-guide:hover .cb-pose-rest {
+  opacity: 0;
+  transform: translateY(-3px) scale(.98);
+}
+.cb-session-dialog-guide:hover .cb-pose-hover {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+.cb-session-dialog-bubble {
+  position: absolute;
+  right: 12px;
+  bottom: 20px;
+  border: 1px solid color-mix(in srgb,var(--cb-accent),var(--cb-line) 60%);
+  border-radius: 10px 10px 3px 10px;
+  padding: 7px 9px;
+  color: var(--cb-accent-dark);
+  background: var(--cb-surface);
+  box-shadow: 0 5px 14px rgb(34 42 45 / 10%);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 10px;
+  font-weight: 700;
+}
+.cb-session-dialog-copy {
+  position: relative;
+  align-self: center;
+  padding: 34px 31px;
+}
+.cb-session-dialog-copy > .cb-session-dialog-eyebrow {
+  margin: 0 40px 8px 0;
+  color: var(--cb-accent-dark);
+}
+.cb-session-dialog-copy h2 {
+  margin: 0 35px 9px 0;
+  color: var(--cb-ink);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(23px, 3vw, 31px);
+  font-weight: 500;
+  letter-spacing: -.04em;
+  line-height: 1.12;
+}
+.cb-session-dialog-copy > p:not(.cb-session-dialog-eyebrow) {
+  max-width: 380px;
+  margin: 0;
+  color: var(--cb-muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.cb-session-dialog-backdrop .cb-session-dialog-close {
+  position: absolute;
+  top: 17px;
+  right: 17px;
+  display: grid;
+  width: 33px;
+  height: 33px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--cb-line);
+  border-radius: 9px;
+  padding: 0;
+  color: var(--cb-muted) !important;
+  background: var(--cb-panel);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 20px !important;
+  font-weight: 400 !important;
+  line-height: 1;
+}
+.cb-session-dialog-backdrop .cb-session-dialog-close:hover:not(:disabled) {
+  color: var(--cb-ink) !important;
+  border-color: var(--cb-accent);
+}
+.cb-session-dialog-backdrop .cb-session-dialog-close:disabled {
+  cursor: wait;
+  opacity: .7;
+}
+.cb-session-dialog-details {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 0;
+  border: 1px solid var(--cb-line);
+  border-radius: 8px;
+  padding: 11px 13px;
+  background: var(--cb-panel);
+}
+.cb-session-dialog-details > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.cb-session-dialog-details dt {
+  color: var(--cb-faint);
+  font-size: 7px;
+  font-weight: 850;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.cb-session-dialog-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--cb-ink);
+  font-size: 10px;
+  font-weight: 700;
+}
+.cb-session-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 9px;
+  border-top: 1px solid var(--cb-line);
+  margin-top: 23px;
+  padding-top: 16px;
+}
+.cb-session-dialog-backdrop .cb-session-dialog-actions > button {
+  display: inline-flex;
+  min-height: 43px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px solid var(--cb-accent-dark);
+  border-radius: 5px 12px 5px 12px;
+  padding: 0 16px;
+  color: var(--cb-surface) !important;
+  background: var(--cb-accent-dark);
+  box-shadow: 0 4px 0 color-mix(in srgb,var(--cb-accent-dark),#322742 25%);
+  cursor: pointer;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 12px !important;
+  font-weight: 750 !important;
+  line-height: 1.2;
+  text-decoration: none;
+  transition: transform .15s ease, box-shadow .15s ease, background-color .15s ease, border-color .15s ease;
+}
+.cb-session-dialog-backdrop .cb-session-dialog-actions > button:not(:disabled):hover {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 color-mix(in srgb,var(--cb-accent-dark),#322742 25%);
+}
+.cb-session-dialog-backdrop .cb-session-dialog-actions > .cb-dialog-button-danger {
+  border-color: #a54f47;
+  color: #fff !important;
+  background: #a54f47;
+  box-shadow: 0 4px 0 color-mix(in srgb,#a54f47,#322742 25%);
+}
+.cb-session-dialog-backdrop .cb-session-dialog-actions > .cb-dialog-button-danger:not(:disabled):hover {
+  border-color: #8f4039;
+  background: #8f4039;
+  box-shadow: 0 2px 0 color-mix(in srgb,#8f4039,#322742 25%);
+}
+.cb-session-dialog-backdrop .cb-session-dialog-actions > .cb-dialog-button-secondary {
+  border-color: var(--cb-line);
+  color: var(--cb-ink) !important;
+  background: var(--cb-panel);
+  box-shadow: 0 4px 0 color-mix(in srgb,var(--cb-line),transparent 20%);
+}
+.cb-session-dialog-backdrop .cb-session-dialog-actions > .cb-dialog-button-secondary:not(:disabled):hover {
+  border-color: var(--cb-accent);
+  background: var(--cb-accent-soft);
+  box-shadow: 0 2px 0 color-mix(in srgb,var(--cb-line),transparent 20%);
+}
+.cb-session-dialog-backdrop .cb-session-dialog-actions > button:disabled {
+  transform: none;
+  border-color: var(--cb-line);
+  color: var(--cb-faint) !important;
+  background: var(--cb-panel);
+  box-shadow: none;
+  cursor: wait;
+  opacity: 1;
+}
+.cb-session-dialog-backdrop button:focus-visible {
+  outline: 2px solid color-mix(in srgb,var(--cb-accent),transparent 25%);
+  outline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  .cb-session-dialog-backdrop {
+    padding: 12px;
+  }
+  .cb-session-dialog {
+    width: min(100%, 430px);
+    grid-template-columns: 1fr;
+    border-radius: 12px 18px 12px 18px;
+  }
+  .cb-session-dialog-guide {
+    min-height: 155px;
+    border-right: 0;
+    border-bottom: 1px solid var(--cb-line);
+  }
+  .cb-session-dialog-guide > .cb-session-dialog-eyebrow {
+    top: 16px;
+  }
+  .cb-session-dialog-mascot {
+    width: 120px;
+    height: 145px;
+    margin: 19px 0 -16px;
+  }
+  .cb-session-dialog-bubble {
+    right: calc(50% - 120px);
+    bottom: 14px;
+  }
+  .cb-session-dialog-copy {
+    padding: 24px 20px 20px;
+  }
+  .cb-session-dialog-backdrop .cb-session-dialog-close {
+    top: 13px;
+    right: 13px;
+  }
+  .cb-session-dialog-actions {
+    margin-top: 18px;
+  }
+  .cb-session-dialog-actions > button {
+    flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-session-dialog-mascot img,
+  .cb-session-dialog-backdrop .cb-session-dialog-actions > button {
+    transition: none;
+  }
+}

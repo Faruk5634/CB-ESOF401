@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent 
 import type { ThemeMode } from './LoginExperience'
 import { fetchDeduplicated } from './apiClient'
 import SchoolSuppliesPattern from './SchoolSuppliesPattern'
+import { SessionExpiredDialog, SignOutConfirmDialog } from './SessionDialogs'
 import WorkspaceTransition from './WorkspaceTransition'
 import './TeacherWorkspacePreview.css'
 
@@ -20,7 +21,7 @@ type MessageRecipient = { accountId: number; role: string; displayName: string; 
 type ClassroomDetail = Classroom & { students: Student[] }
 type Route = { page: 'today' | 'profile' | 'announcements' | 'announcement-detail' | 'new-announcement' | 'messages' | 'new-message' | 'classes' | 'class-detail'; conversationId?: number; announcementId?: number; classroomId?: number }
 type AvatarType = 'INITIALS' | 'ANIMAL' | 'PHOTO'
-type Props = { theme: ThemeMode; token: string; profile: Profile; onToggleTheme: () => void; onSignOut: () => void; onSessionExpired: () => void }
+type Props = { theme: ThemeMode; token: string; profile: Profile; onToggleTheme: () => void; onSignOut: () => void; onSessionExpired: (message?: string) => void }
 
 const routeHash = (route: Route) => route.conversationId ? '#teacher/messages/' + route.conversationId : route.announcementId ? '#teacher/announcements/' + route.announcementId : route.classroomId ? '#teacher/classes/' + route.classroomId : ({ today: '#teacher', profile: '#teacher/profile', announcements: '#teacher/announcements', 'announcement-detail': '#teacher/announcements', 'new-announcement': '#teacher/announcements/new', messages: '#teacher/messages', 'new-message': '#teacher/messages/new', classes: '#teacher/classes', 'class-detail': '#teacher/classes' } as const)[route.page]
 function readRoute(): Route {
@@ -779,9 +780,19 @@ export default function TeacherWorkspacePreview({ theme, token, profile, onToggl
 
     {transitionLabel && <WorkspaceTransition tone="teacher" />}
 
-    {confirmSignOut && <div className="teacher-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmSignOut(false) }} role="presentation"><section className="teacher-signout-modal" role="dialog" aria-modal="true" aria-labelledby="signout-title"><button className="teacher-signout-close" onClick={() => setConfirmSignOut(false)} type="button" aria-label="Close">×</button><img src="/images/beaver-signout-cutout.png" alt="ClassBridge beaver looks unsure about leaving" /><p className="teacher-overline">BEFORE YOU HEAD OUT</p><h2 id="signout-title">Ready to leave, {greetingName}?</h2><p>You can come back to your school space whenever you’re ready.</p><div><button className="teacher-text-action" onClick={() => setConfirmSignOut(false)} type="button">Stay here</button><button className="teacher-primary-action" onClick={onSignOut} type="button">Sign out</button></div></section></div>}
+    {confirmSignOut && <SignOutConfirmDialog
+      titleId="signout-title"
+      name={greetingName}
+      description="You can come back to your school space whenever you’re ready."
+      onCancel={() => setConfirmSignOut(false)}
+      onConfirm={() => { setConfirmSignOut(false); onSignOut() }}
+    />}
 
-    {sessionExpired && <div className="teacher-modal-backdrop teacher-session-expired-backdrop" role="presentation"><section className="teacher-signout-modal teacher-session-expired-modal" role="dialog" aria-modal="true" aria-labelledby="session-expired-title"><img src="/images/beaver-session-expired.png" alt="The ClassBridge beaver holds an hourglass" /><p className="teacher-overline">A QUICK PAUSE</p><h2 id="session-expired-title">Your session has expired</h2><p>Please sign in again to continue to your school workspace.</p><div><button className="teacher-primary-action" onClick={onSessionExpired} type="button">Back to sign in</button></div></section></div>}
+    {sessionExpired && <SessionExpiredDialog
+      titleId="session-expired-title"
+      description="Your session ended automatically for security. Sign in again to continue to your school workspace."
+      onConfirm={() => onSessionExpired('Your session expired. Please sign in again to continue.')}
+    />}
 
     {successToast && <aside className="teacher-success-toast" role="status" aria-live="polite"><img src="/images/beaver-success-cutout.png" alt="" /><div><strong>All set!</strong><p>{successToast}</p></div><button type="button" onClick={dismissSuccessToast} aria-label="Dismiss success message">×</button></aside>}
     {errorToast && <aside className="teacher-error-toast" role="alert"><img src="/images/beaver-error-cutout.png" alt="" /><div><strong>Something went wrong</strong><p>{errorToast}</p></div><button type="button" onClick={dismissErrorToast} aria-label="Dismiss error message">×</button></aside>}

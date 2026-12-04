@@ -22,14 +22,14 @@ public interface StaffProfileRepository extends JpaRepository<StaffProfile, Long
 
     @EntityGraph(attributePaths = {"userAccount"})
     @Query(value = "SELECT sp FROM StaffProfile sp JOIN SchoolMembership sm ON sm.userAccount.id = sp.userAccount.id " +
-            "WHERE sm.school.id = :schoolId AND sm.isActive = :active AND sp.userAccount.role = :role AND sp.userAccount.isActive = :active " +
+            "WHERE sm.school.id = :schoolId AND sp.userAccount.role = :role AND (sm.isActive = :active AND (sp.userAccount.isActive = :active OR sm.isActive = false)) " +
             "AND (LOWER(sp.firstName) LIKE LOWER(CONCAT('%', :query, '%')) " +
             "OR LOWER(sp.lastName) LIKE LOWER(CONCAT('%', :query, '%')) " +
             "OR LOWER(CONCAT(sp.firstName, ' ', sp.lastName)) LIKE LOWER(CONCAT('%', :query, '%')) " +
             "OR LOWER(sp.userAccount.username) LIKE LOWER(CONCAT('%', :query, '%')) " +
             "OR LOWER(COALESCE(sp.userAccount.email, '')) LIKE LOWER(CONCAT('%', :query, '%')))",
             countQuery = "SELECT COUNT(sp) FROM StaffProfile sp JOIN SchoolMembership sm ON sm.userAccount.id = sp.userAccount.id " +
-                    "WHERE sm.school.id = :schoolId AND sm.isActive = :active AND sp.userAccount.role = :role AND sp.userAccount.isActive = :active " +
+                    "WHERE sm.school.id = :schoolId AND sp.userAccount.role = :role AND (sm.isActive = :active AND (sp.userAccount.isActive = :active OR sm.isActive = false)) " +
                     "AND (LOWER(sp.firstName) LIKE LOWER(CONCAT('%', :query, '%')) " +
                     "OR LOWER(sp.lastName) LIKE LOWER(CONCAT('%', :query, '%')) " +
                     "OR LOWER(CONCAT(sp.firstName, ' ', sp.lastName)) LIKE LOWER(CONCAT('%', :query, '%')) " +
@@ -61,19 +61,21 @@ public interface StaffProfileRepository extends JpaRepository<StaffProfile, Long
 
     @Query(value = "SELECT new com.classbridge.dto.SchoolAdministratorSummaryResponse(ua.id, ua.memberIdentity.publicId, sp.firstName, sp.lastName, ua.username, ua.role, ua.isActive, s.id, s.name, s.educationLevel) " +
             "FROM StaffProfile sp JOIN sp.userAccount ua LEFT JOIN SchoolMembership sm ON sm.userAccount.id = ua.id LEFT JOIN sm.school s " +
-            "WHERE ua.role IN :roles AND (:anyLevel = true OR s.educationLevel IN :levels) AND (:anySchool = true OR s.id = :schoolId) " +
+            "WHERE ua.role IN :roles AND (:anyActive = true OR ua.isActive = :active) AND (:anyLevel = true OR s.educationLevel IN :levels) AND (:anySchool = true OR s.id = :schoolId) " +
             "AND (:query = '' OR LOWER(sp.firstName) LIKE LOWER(CONCAT('%', :query, '%')) " +
             "OR LOWER(sp.lastName) LIKE LOWER(CONCAT('%', :query, '%')) " +
             "OR LOWER(CONCAT(sp.firstName, ' ', sp.lastName)) LIKE LOWER(CONCAT('%', :query, '%')) " +
             "OR LOWER(ua.username) LIKE LOWER(CONCAT('%', :query, '%'))) " +
             "ORDER BY sp.lastName ASC, sp.firstName ASC, ua.id ASC",
             countQuery = "SELECT COUNT(sp) FROM StaffProfile sp JOIN sp.userAccount ua LEFT JOIN SchoolMembership sm ON sm.userAccount.id = ua.id LEFT JOIN sm.school s " +
-                    "WHERE ua.role IN :roles AND (:anyLevel = true OR s.educationLevel IN :levels) AND (:anySchool = true OR s.id = :schoolId) " +
+                    "WHERE ua.role IN :roles AND (:anyActive = true OR ua.isActive = :active) AND (:anyLevel = true OR s.educationLevel IN :levels) AND (:anySchool = true OR s.id = :schoolId) " +
                     "AND (:query = '' OR LOWER(sp.firstName) LIKE LOWER(CONCAT('%', :query, '%')) " +
                     "OR LOWER(sp.lastName) LIKE LOWER(CONCAT('%', :query, '%')) " +
                     "OR LOWER(CONCAT(sp.firstName, ' ', sp.lastName)) LIKE LOWER(CONCAT('%', :query, '%')) " +
                     "OR LOWER(ua.username) LIKE LOWER(CONCAT('%', :query, '%')))")
     Page<SchoolAdministratorSummaryResponse> findSchoolAdministrators(@Param("roles") Collection<UserRole> roles,
+                                                                      @Param("anyActive") boolean anyActive,
+                                                                      @Param("active") boolean active,
                                                                       @Param("anyLevel") boolean anyLevel,
                                                                       @Param("levels") Collection<SchoolLevel> levels,
                                                                       @Param("anySchool") boolean anySchool,

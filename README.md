@@ -1,6 +1,6 @@
 # ClassBridge
 
-ClassBridge is a multi-school communication application for school staff, students, and parents. It provides role-specific workspaces, class announcements with private attachments, in-app conversations, and account profile settings. The management workspace is still being developed; this repository is not yet a production deployment.
+ClassBridge is a multi-tenant school communication and administration prototype for school staff, students, and parents. It provides role-specific workspaces, school and account administration, class announcements with private attachments, in-app conversations, and account profile settings. It is a development-environment prototype, not a production service.
 
 ## Project layout
 
@@ -30,4 +30,4 @@ Flyway applies database migrations when the backend starts. Local attachment byt
 
 The backend is authoritative for role, school, class, parent-child, and conversation access. Read [Project Scope](docs/PROJECT_SCOPE.md), [Data Model](docs/DATA_MODEL.md), and [Technical Architecture](docs/TECHNICAL_ARCHITECTURE.md) for the current product rules and technical boundaries.
 
-Before a public SaaS launch, production-specific work remains: HTTPS termination, managed secrets, rate limiting and abuse monitoring, backups and restore drills, operational logging/monitoring, dependency and security scans, and automated multi-tenant authorization tests. Local file storage must also be replaced or operationally managed for a multi-instance deployment.
+The repository includes targeted backend authorization and policy tests. Before a public SaaS launch, broader tenant-isolation coverage and production-specific work remain: HTTPS termination, managed secrets, rate limiting and abuse monitoring, backups and restore drills, operational logging/monitoring, dependency and security scans, and end-to-end verification. Local file storage must also be replaced or operationally managed for a multi-instance deployment.

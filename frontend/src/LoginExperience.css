@@ -283,6 +283,7 @@ html[data-theme="dark"] .story-management + .entry-login-panel { --role-accent: 
 @keyframes entry-spin { to { transform: rotate(360deg); } }
 .entry-error { margin: 4px 0 0; color: #b34843; font-size: 12px; line-height: 1.5; }
 .entry-notice { margin: -8px 0 18px; border: 1px solid #f1dfbd; border-radius: 8px; padding: 11px 12px; color: #815f2c; background: #fff9ed; font-size: 12px; line-height: 1.5; }
+html[data-theme="dark"] .entry-notice { border-color: #6b573b; color: #f4d8a8; background: #362f26; }
 .entry-help { margin: 22px 0 0; color: var(--entry-faint); font-size: 11px; line-height: 1.65; }
 .entry-help span { color: var(--entry-muted); font-weight: 650; }
 .entry-login-return { margin-top: 10px; }

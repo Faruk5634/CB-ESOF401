@@ -3,6 +3,7 @@ import type { ThemeMode } from './LoginExperience'
 import { fetchCached, invalidateCachedGetRequests } from './apiClient'
 import CampusMemberWorkspace from './CampusMemberWorkspace'
 import SchoolSuppliesPattern from './SchoolSuppliesPattern'
+import { SessionExpiredDialog, SignOutConfirmDialog } from './SessionDialogs'
 import WorkspaceTransition from './WorkspaceTransition'
 import './StudentWorkspace.css'
 
@@ -19,7 +20,7 @@ type ConversationDetail = { conversation: Conversation; messages: DirectMessage[
 type Recipient = { accountId: number; role: string; displayName: string; studentProfileId?: number | null; schoolNumber?: string | null; schoolId: number }
 type Appearance = { avatarType: 'INITIALS' | 'ANIMAL' | 'PHOTO'; animal: string | null; imageDataUrl: string | null }
 type Route = { view: 'today' | 'announcements' | 'messages' | 'profile'; announcementId?: number; conversationId?: number; newMessage?: boolean }
-type Props = { theme: ThemeMode; token: string; profile: Profile; onToggleTheme: () => void; onSignOut: () => void; onSessionExpired: () => void; parentView?: { child: ParentChild; onReturnToParent: () => void; confirmReturn?: boolean; onCancelReturn?: () => void } }
+type Props = { theme: ThemeMode; token: string; profile: Profile; onToggleTheme: () => void; onSignOut: () => void; onSessionExpired: (message?: string) => void; parentView?: { child: ParentChild; onReturnToParent: () => void; confirmReturn?: boolean; onCancelReturn?: () => void } }
 
 const WORKSPACE_CACHE_MS = 30_000
 
@@ -575,7 +576,17 @@ export default function StudentWorkspace({ theme, token, profile, onToggleTheme,
     {transitionLabel && <WorkspaceTransition tone="student" />}
     {toast && <aside className="student-preview-error-toast" role="alert"><img src="/images/beaver-error-cutout.png" alt="" /><div><strong>Something went wrong</strong><p>{toast}</p></div><button aria-label="Dismiss error" onClick={dismissErrorToast} type="button">×</button></aside>}
     {(confirmParentReturn || parentView?.confirmReturn) && parentView && <div className="student-preview-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setConfirmParentReturn(false); parentView.onCancelReturn?.() } }} role="presentation"><section className="student-preview-confirm-card student-preview-parent-return-card" aria-labelledby="student-parent-return-title" aria-modal="true" role="dialog"><button className="student-preview-modal-close" onClick={() => { setConfirmParentReturn(false); parentView.onCancelReturn?.() }} type="button" aria-label="Close">×</button><img src="/images/beaver-guide-cutout.png" alt="ClassBridge beaver mascot" /><p className="student-preview-overline">SWITCHING WORKSPACES</p><h2 id="student-parent-return-title">Return to your parent home?</h2><p>You’ll leave {childName}’s school view and return to the list of your children.</p><div><button className="student-preview-parent-cancel" onClick={() => { setConfirmParentReturn(false); parentView.onCancelReturn?.() }} type="button">Stay here</button><button className="student-preview-primary-action" onClick={parentView.onReturnToParent} type="button">Return to parent home</button></div></section></div>}
-    {confirmSignOut && <div className="student-preview-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmSignOut(false) }} role="presentation"><section className="student-preview-confirm-card student-preview-signout-card" aria-labelledby="student-signout-title" aria-modal="true" role="dialog"><button className="student-preview-modal-close" onClick={() => setConfirmSignOut(false)} type="button" aria-label="Close">×</button><img src="/images/beaver-signout-cutout.png" alt="ClassBridge beaver looks unsure about leaving" /><p className="student-preview-overline">BEFORE YOU HEAD OUT</p><h2 id="student-signout-title">Ready to leave, {parentView ? (profile.firstName || profile.username) : greeting}?</h2><p>You can come back to your school space whenever you’re ready.</p><div><button className="student-preview-text-action" onClick={() => setConfirmSignOut(false)} type="button">Stay here</button><button className="student-preview-primary-action" onClick={onSignOut} type="button">Sign out</button></div></section></div>}
-    {sessionExpired && <div className="student-preview-modal-backdrop student-session-expired-backdrop" role="presentation"><section className="student-preview-confirm-card student-session-expired-card" aria-labelledby="student-session-expired-title" aria-modal="true" role="dialog"><img src="/images/beaver-session-expired.png" alt="The ClassBridge beaver holds an hourglass" /><p className="student-preview-overline">A QUICK PAUSE</p><h2 id="student-session-expired-title">Your session has expired</h2><p>Please sign in again to continue to your school workspace.</p><div><button className="student-preview-primary-action" onClick={onSessionExpired} type="button">Back to sign in</button></div></section></div>}
+    {confirmSignOut && <SignOutConfirmDialog
+      titleId="student-signout-title"
+      name={parentView ? (profile.firstName || profile.username) : greeting}
+      description="You can come back to your school space whenever you’re ready."
+      onCancel={() => setConfirmSignOut(false)}
+      onConfirm={() => { setConfirmSignOut(false); onSignOut() }}
+    />}
+    {sessionExpired && <SessionExpiredDialog
+      titleId="student-session-expired-title"
+      description="Your session ended automatically for security. Sign in again to continue to your school workspace."
+      onConfirm={() => onSessionExpired('Your session expired. Please sign in again to continue.')}
+    />}
   </main>
 }

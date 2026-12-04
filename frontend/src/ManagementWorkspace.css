@@ -49,15 +49,24 @@ html[data-theme="dark"] .management-workspace {
 .management-workspace button:disabled { cursor: default; }
 .management-sidebar { position: sticky; top: 0; display: flex; height: 100vh; min-height: 620px; flex-direction: column; border-right: 1px solid color-mix(in srgb,var(--mw-line),transparent 18%); padding: 20px 16px 15px; background: color-mix(in srgb,var(--mw-surface),transparent 24%); backdrop-filter: blur(18px); }
 .management-brand { display: flex; height: 72px; align-items: center; gap: 8px; border: 0; padding: 0 9px; background: transparent; cursor: pointer; text-align: left; }
+.management-brand.is-superadmin { height: 68px; padding-left: 7px; }
 .management-brand img { width: 111px; height: 64px; object-fit: contain; }
 .management-brand span { align-self: end; margin: 0 0 15px -7px; color: var(--mw-accent); font-size: 7px; font-weight: 850; letter-spacing: .13em; }
 .management-sidebar-footer > span:nth-child(2) { display: grid; min-width: 0; gap: 4px; }
 .management-sidebar-footer strong { overflow: hidden; color: var(--mw-ink); font-size: 10px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
 .management-sidebar-footer small { overflow: hidden; color: var(--mw-muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
-.management-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border: 1px solid color-mix(in srgb,var(--mw-accent),transparent 70%); border-radius: 12px 12px 12px 4px; color: var(--mw-accent-dark); background: var(--mw-accent-soft); font-family: Georgia,serif; font-size: 10px; font-weight: 700; }
+.management-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 auto; overflow: hidden; place-items: center; border: 1px solid color-mix(in srgb,var(--mw-accent),transparent 70%); border-radius: 12px 12px 12px 4px; color: var(--mw-accent-dark); background: var(--mw-accent-soft); font-family: Georgia,serif; font-size: 10px; font-weight: 700; }
+.management-avatar > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.management-avatar-animal { display: block; width: 100%; height: 100%; background-repeat: no-repeat; }
 .management-nav-label { margin: 0 11px 10px; color: var(--mw-faint); font-size: 8px; font-weight: 850; letter-spacing: .15em; }
+.management-superadmin-workspace-label { display: flex; align-items: center; gap: 5px; margin: 2px 11px 14px; font-size: 8.5px; font-weight: 850; letter-spacing: .13em; line-height: 1.3; }
+.management-superadmin-workspace-label > span { color: var(--mw-accent); }
+.management-superadmin-workspace-label > em { color: var(--mw-faint); font-style: normal; }
 .management-nav { display: grid; gap: 8px; }
 .management-nav-link { position: relative; display: grid; min-height: 52px; grid-template-columns: 21px minmax(0,1fr) 14px; align-items: center; gap: 12px; border: 1px solid transparent; border-radius: 9px; padding: 0 13px; color: var(--mw-muted) !important; background: transparent; cursor: pointer; font-size: 12px !important; font-weight: 620; text-align: left; transition: color 150ms ease, background 150ms ease, border-color 150ms ease, transform 150ms ease; }
+.management-nav-link-label { display: inline-flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
+.management-nav-link-label > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.management-unread-badge { display: inline-flex; min-width: 20px; height: 20px; flex: 0 0 auto; align-items: center; justify-content: center; border: 1px solid color-mix(in srgb,var(--mw-accent),transparent 52%); border-radius: 999px; padding: 0 6px; color: var(--mw-surface) !important; background: var(--mw-accent-dark); font-size: 9px !important; font-style: normal; font-weight: 800 !important; line-height: 1; letter-spacing: 0; box-shadow: 0 2px 6px color-mix(in srgb,var(--mw-accent-dark),transparent 72%); }
 .management-nav-link svg, .management-theme-button svg, .management-section-heading > button svg { width: 19px; height: 19px; }
 .management-nav-link > i { color: transparent; font-size: 12px; font-style: normal; text-align: right; }
 .management-nav-link:hover { border-color: var(--mw-line); color: var(--mw-ink) !important; background: var(--mw-panel); transform: translateX(2px); }
@@ -175,9 +184,10 @@ html[data-theme="dark"] .management-workspace {
 .management-profile-card .management-avatar { margin-bottom: 4px; }
 .management-profile-card strong { color: var(--mw-ink); font-size: 12px; }
 .management-profile-card small { max-width: 100%; overflow: hidden; color: var(--mw-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
-.management-profile-dropdown > button { display: flex; justify-content: space-between; gap: 12px; border: 0; border-bottom: 1px solid var(--mw-line); padding: 12px 15px; color: var(--mw-ink); background: transparent; cursor: pointer; font-size: 10px; font-weight: 700; text-align: left; }
+.management-profile-dropdown > button { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 0; border-bottom: 1px solid var(--mw-line); padding: 12px 15px; color: var(--mw-ink); background: transparent; cursor: pointer; font-size: 10px; font-weight: 700; text-align: left; }
 .management-profile-dropdown > button:hover { background: color-mix(in srgb,var(--mw-panel),transparent 20%); }
-.management-profile-dropdown > button span { color: var(--mw-muted); font-size: 9px; font-weight: 500; }
+.management-profile-dropdown > button > span:not(.management-unread-badge) { color: var(--mw-muted); font-size: 9px; font-weight: 500; }
+.management-profile-dropdown .management-menu-title { display: inline-flex; align-items: center; gap: 7px; color: var(--mw-ink); font-size: 10px; font-weight: 700; }
 .management-profile-dropdown > .management-profile-signout { justify-content: flex-start; border: 0; color: #a9513e; }
 .management-art-bubble { position: absolute; z-index: 3; top: 6px; right: -24px; border: 1px solid color-mix(in srgb,var(--mw-accent),transparent 70%); border-radius: 13px 13px 13px 4px; padding: 9px 12px; color: var(--mw-accent-dark); background: var(--mw-surface); box-shadow: 0 7px 18px rgb(35 45 48 / 12%); font-family: Georgia,serif; font-size: 9px; font-weight: 750; opacity: 0; pointer-events: none; transform: translateY(4px); transition: .18s ease; }
 .management-art-bubble::after { position: absolute; right: 13px; bottom: -5px; width: 8px; height: 8px; border-right: 1px solid color-mix(in srgb,var(--mw-accent),transparent 70%); border-bottom: 1px solid color-mix(in srgb,var(--mw-accent),transparent 70%); background: var(--mw-surface); content: ""; transform: rotate(45deg); }
@@ -608,6 +618,10 @@ html[data-theme="dark"] .management-workspace {
 .management-parent-picker > input { font-size: 10px; }
 .management-parent-selected { color: var(--mw-green); font-size: 8px; font-weight: 700; }
 .management-form-error-note { color: #a64d47; font-size: 8px; font-weight: 600; }
+.management-username-hint { display: block; font-size: 8px; font-weight: 650; line-height: 1.45; }
+.management-username-hint.is-checking { color: var(--mw-faint); }
+.management-username-hint.is-available { color: var(--mw-green); }
+.management-username-hint.is-taken, .management-username-hint.is-error { color: color-mix(in srgb, #a64d47, var(--mw-ink) 25%); }
 .management-parent-options { position: absolute; z-index: 12; top: calc(100% + 3px); right: 0; left: 0; display: grid; max-height: 250px; overflow-y: auto; border: 1px solid var(--mw-line); border-radius: 8px; padding: 5px; background: var(--mw-surface); box-shadow: 0 14px 30px rgb(20 28 32 / 16%); }
 .management-parent-options > button:not(.management-parent-add-inline) { display: grid; gap: 3px; border: 0; border-radius: 6px; padding: 9px 10px; color: var(--mw-ink); background: transparent; cursor: pointer; text-align: left; }
 .management-parent-options > button:not(.management-parent-add-inline):hover, .management-parent-options > button[aria-selected="true"] { background: var(--mw-accent-soft); }
@@ -651,10 +665,15 @@ html[data-theme="dark"] .management-workspace {
 .management-student-status-guide > .management-eyebrow { position: absolute; top: 22px; margin: 0; color: var(--mw-accent-dark); text-align: center; }
 .management-student-status-mascot { position: relative; width: min(88%, 185px); height: 218px; margin-top: 18px; }
 .management-student-status-mascot img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 9px 10px rgb(35 45 48 / 13%)); transition: opacity .2s ease,transform .25s ease; }
-.management-student-status-mascot .management-pose-rest { opacity: 1; transform: translateY(0); }
+.management-student-status-mascot .management-pose-rest,
+.management-student-status-mascot .management-pose-static { opacity: 1; transform: translateY(0); }
 .management-student-status-mascot .management-pose-hover { opacity: 0; transform: translateY(4px) scale(.98); }
 .management-student-status-guide:hover .management-pose-rest { opacity: 0; transform: translateY(-3px) scale(.98); }
 .management-student-status-guide:hover .management-pose-hover { opacity: 1; transform: translateY(0) scale(1); }
+.management-confirm-details { display: grid; gap: 8px; margin: 16px 0 0; border: 1px solid var(--mw-line); border-radius: 8px; padding: 11px 13px; background: var(--mw-panel); }
+.management-confirm-details > div { display: grid; gap: 2px; min-width: 0; }
+.management-confirm-details dt { color: var(--mw-faint); font-size: 7px; font-weight: 850; letter-spacing: .1em; text-transform: uppercase; }
+.management-confirm-details dd { margin: 0; overflow-wrap: anywhere; color: var(--mw-ink); font-size: 10px; font-weight: 700; }
 .management-student-status-bubble { position: absolute; right: 12px; bottom: 20px; border: 1px solid color-mix(in srgb,var(--mw-accent),var(--mw-line) 60%); border-radius: 10px 10px 3px 10px; padding: 7px 9px; color: var(--mw-accent-dark); background: var(--mw-surface); box-shadow: 0 5px 14px rgb(34 42 45 / 10%); font-family: Georgia,"Times New Roman",serif; font-size: 10px; font-weight: 700; }
 .management-student-status-copy { position: relative; align-self: center; padding: 34px 31px; }
 .management-student-status-copy > .management-eyebrow { margin: 0 40px 8px 0; color: var(--mw-accent-dark); }

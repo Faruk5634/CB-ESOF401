@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import type { ThemeMode } from './LoginExperience'
 import { fetchCached, invalidateCachedGetRequests } from './apiClient'
 import SchoolSuppliesPattern from './SchoolSuppliesPattern'
+import { SessionExpiredDialog, SignOutConfirmDialog, WorkspaceConfirmDialog } from './SessionDialogs'
 import './ManagementWorkspace.css'
 
 type ManagementRole = 'SUPERADMIN' | 'SCHOOL_ADMIN' | 'SCHOOL_VICE_ADMIN'
 type Profile = { userAccountId: number; publicId?: string; username: string; role: ManagementRole; firstName: string; lastName: string; email?: string | null; emailVerified?: boolean; phoneNumber?: string | null; schoolName?: string | null }
-type Props = { theme: ThemeMode; token: string; profile: Profile; onToggleTheme: () => void; onSignOut: () => void; onSessionExpired: () => void }
+type Props = { theme: ThemeMode; token: string; profile: Profile; onToggleTheme: () => void; onSignOut: () => void; onSessionExpired: (message?: string) => void }
 type SchoolLevelValue = 'PRIMARY' | 'MIDDLE' | 'HIGH_SCHOOL'
 type School = { id: number; name: string; educationLevel: SchoolLevelValue; province: string; district: string; active?: boolean; createdAt?: string }
 type SchoolDetail = School & { neighborhood: string | null; address: string | null; active?: boolean; createdAt: string; updatedAt: string }
@@ -17,7 +18,7 @@ type SessionAdministrator = Omit<CreatedAdministrator, 'initialPassword'>
 type SchoolAdministrator = { userAccountId: number; publicId?: string; firstName: string; lastName: string; username: string; role: AdministratorRole; active: boolean; schoolId: number | null; schoolName: string | null; schoolEducationLevel: SchoolLevelValue | null }
 type SchoolAdministratorProfile = SchoolAdministrator & { staffProfileId?: number; schoolMembershipId?: number | null; email?: string | null; emailVerified?: boolean; phoneNumber?: string | null; mustChangePassword?: boolean; otherActiveAdministratorsInSchool?: number; createdAt?: string }
 type AdministratorPage = { content: SchoolAdministrator[]; page: number; size: number; totalElements: number; totalPages: number }
-type AdministratorFilters = { query: string; role: 'all' | AdministratorRole; level: 'all' | SchoolLevelValue; schoolId: string; page: number }
+type AdministratorFilters = { query: string; role: 'all' | AdministratorRole; status: 'all' | 'active' | 'inactive'; level: 'all' | SchoolLevelValue; schoolId: string; page: number }
 type OneTimeCredentials = { kind: 'created' | 'reset'; userAccountId: number; username: string; password: string }
 type Classroom = { id: number; gradeLevel: number; sectionName: string; homeroomTeacherAccountId: number | null }
 type Student = { id: number; classroomId: number; schoolNumber: string; studentPublicId?: string; firstName: string; lastName: string; gradeLevel: number; sectionName: string; active: boolean; parentUsername: string | null; studentUsername: string | null }
@@ -41,6 +42,7 @@ type CreatedTeacher = { userAccountId: number; staffProfileId: number; schoolMem
 type TeacherIdentityLookup = { publicId: string; firstName: string; lastName: string; username: string; email: string | null; phoneNumber: string | null; previousBranch: string | null; previousSchoolName: string | null }
 type AdminPasswordReset = { userAccountId: number; username: string; temporaryPassword: string }
 type WorkspaceToast = { kind: 'error' | 'success'; message: string; retry?: () => void }
+type UsernameAvailability = 'idle' | 'checking' | 'available' | 'taken' | 'error'
 type AccountAppearance = { avatarType: 'INITIALS' | 'ANIMAL' | 'PHOTO'; animal: string | null; imageDataUrl: string | null }
 type ProfileAnimal = { id: string; name: string; group: 'adult' | 'student'; column: number; row: number }
 type Conversation = { id: number; schoolId: number; studentProfileId: number | null; studentDisplayName: string | null; otherParticipantAccountId: number; otherParticipantDisplayName: string; otherParticipantAppearance?: AccountAppearance; otherParticipantRole: string; readOnly: boolean; unreadCount: number; latestMessage: string | null; createdAt: string; lastMessageAt: string }
@@ -93,6 +95,54 @@ async function postJson<T>(path: string, token: string, body: unknown): Promise<
   }
   if (response.status === 204) return undefined as T
   return await response.json() as T
+}
+
+function useUsernameAvailability(token: string, username: string, skipCheck = false): UsernameAvailability {
+  const [status, setStatus] = useState<UsernameAvailability>('idle')
+  const requestVersion = useRef(0)
+
+  useEffect(() => {
+    const version = ++requestVersion.current
+    const normalizedUsername = username.trim()
+    if (skipCheck || !normalizedUsername) {
+      setStatus('idle')
+      return
+    }
+
+    setStatus('checking')
+    const timeout = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const response = await fetch('/api/username/availability', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: normalizedUsername }),
+          })
+          if (!response.ok) throw new Error('Username availability could not be checked.')
+          const result = await response.json() as { available: boolean }
+          if (requestVersion.current === version) setStatus(result.available ? 'available' : 'taken')
+        } catch {
+          if (requestVersion.current === version) setStatus('error')
+        }
+      })()
+    }, 400)
+
+    return () => {
+      window.clearTimeout(timeout)
+      if (requestVersion.current === version) requestVersion.current += 1
+    }
+  }, [skipCheck, token, username])
+
+  return status
+}
+
+function UsernameAvailabilityHint({ status }: { status: UsernameAvailability }) {
+  if (status === 'idle') return null
+  const message = status === 'checking' ? 'Checking username…'
+    : status === 'available' ? 'This username is available.'
+      : status === 'taken' ? 'This username is already in use. Choose another one.'
+        : 'Could not check availability. It will be checked when you save.'
+  return <small className={`management-username-hint is-${status}`} role="status" aria-live="polite">{message}</small>
 }
 
 async function postFile<T>(path: string, token: string, file: File): Promise<T> {
@@ -203,6 +253,27 @@ function initials(value: string) { return value.trim().split(/\s+/).slice(0, 2).
 function compareClassrooms(first: Classroom, second: Classroom) { return first.gradeLevel - second.gradeLevel || first.sectionName.localeCompare(second.sectionName, undefined, { sensitivity: 'base' }) }
 function formatDate(value: string) { return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value)) }
 function errorText(error: unknown) { return error instanceof Error ? error.message : 'Something went wrong. Please try again.' }
+function sameConversations(first: Conversation[], second: Conversation[]) {
+  return first.length === second.length && first.every((item, index) => {
+    const other = second[index]
+    return item.id === other.id && item.unreadCount === other.unreadCount && item.lastMessageAt === other.lastMessageAt && item.latestMessage === other.latestMessage && item.readOnly === other.readOnly
+  })
+}
+function UnreadBadge({ count }: { count: number }) {
+  return <span className="management-unread-badge" role="status" aria-label={`${count} unread ${count === 1 ? 'message' : 'messages'}`}>{count > 99 ? '99+' : count}</span>
+}
+
+function ManagementAccountAvatar({ appearance, name, showPortrait }: { appearance: AccountAppearance; name: string; showPortrait: boolean }) {
+  const animal = showPortrait && appearance.avatarType === 'ANIMAL' ? profileAnimalOptions.find((option) => option.id === appearance.animal) : null
+  const hasPhoto = showPortrait && appearance.avatarType === 'PHOTO' && Boolean(appearance.imageDataUrl)
+  return <span className={'management-avatar' + (hasPhoto || animal ? ' has-portrait' : '')} aria-hidden="true">
+    {hasPhoto && appearance.imageDataUrl
+      ? <img src={appearance.imageDataUrl} alt="" />
+      : animal
+        ? <span className="management-avatar-animal" style={profileAnimalArt(animal)} />
+        : initials(name)}
+  </span>
+}
 
 function ManagementMessageAvatar({ appearance, name }: { appearance?: AccountAppearance; name: string }) {
   const animal = profileAnimalOptions.find((option) => option.id === appearance?.animal)
@@ -220,8 +291,15 @@ function ManagementToast({ toast, onDismiss }: { toast: WorkspaceToast; onDismis
   </aside>
 }
 
-export default function ManagementWorkspace({ theme, token, profile, onToggleTheme, onSignOut, onSessionExpired }: Props) {
+const ManagementConfirmDialog = WorkspaceConfirmDialog
+
+export default function ManagementWorkspace({ theme, token, profile, onToggleTheme, onSignOut, onSessionExpired: endSession }: Props) {
   const isSuperadmin = profile.role === 'SUPERADMIN'
+  const [confirmSignOut, setConfirmSignOut] = useState(false)
+  const [sessionExpired, setSessionExpired] = useState(false)
+  const onSessionExpired = useCallback(() => {
+    setSessionExpired(true)
+  }, [])
   const [view, setView] = useState<View>('overview')
   const [classrooms, setClassrooms] = useState<Classroom[]>([])
   const [classroomDetail, setClassroomDetail] = useState<Classroom | null>(null)
@@ -245,7 +323,7 @@ export default function ManagementWorkspace({ theme, token, profile, onToggleThe
   const [selectedClassroomId, setSelectedClassroomId] = useState<number | null>(null)
   const [selectedAnnouncementId, setSelectedAnnouncementId] = useState<number | null>(null)
   const [selectedSchoolId, setSelectedSchoolId] = useState<number | null>(null)
-  const [adminFilters, setAdminFilters] = useState<AdministratorFilters>({ query: '', role: 'all', level: 'all', schoolId: '', page: 0 })
+  const [adminFilters, setAdminFilters] = useState<AdministratorFilters>({ query: '', role: 'all', status: 'all', level: 'all', schoolId: '', page: 0 })
   const [adminCount, setAdminCount] = useState<number | null>(null)
   const [selectedAdmin, setSelectedAdmin] = useState<SchoolAdministrator | null>(null)
   const [teacherCount, setTeacherCount] = useState(0)
@@ -353,6 +431,37 @@ export default function ManagementWorkspace({ theme, token, profile, onToggleThe
       document.removeEventListener('keydown', closeProfileMenu)
     }
   }, [])
+
+  // Superadmin: keep the unread indicators current on every screen, not only while the inbox is open.
+  useEffect(() => {
+    if (!isSuperadmin || sessionExpired) return
+    let active = true
+    const authorization = `Bearer ${token}`
+    const refreshUnread = () => {
+      if (document.visibilityState === 'hidden') return
+      invalidateCachedGetRequests(authorization, (url) => url === '/api/messages/conversations')
+      getJson<Conversation[]>('/api/messages/conversations', token)
+        .then((items) => {
+          if (!active) return
+          setConversations((current) => sameConversations(current, items) ? current : items)
+          conversationsLoaded.current = true
+          conversationsFetchedAt.current = Date.now()
+        })
+        .catch((reason: unknown) => {
+          if (active && reason instanceof WorkspaceApiError && reason.status === 401) onSessionExpired()
+        })
+    }
+    refreshUnread()
+    const timer = window.setInterval(refreshUnread, 20_000)
+    document.addEventListener('visibilitychange', refreshUnread)
+    window.addEventListener('focus', refreshUnread)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshUnread)
+      window.removeEventListener('focus', refreshUnread)
+    }
+  }, [isSuperadmin, onSessionExpired, sessionExpired, token])
 
   const dismissToast = useCallback(() => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
@@ -640,7 +749,7 @@ export default function ManagementWorkspace({ theme, token, profile, onToggleThe
     if (view !== 'messages' || selectedConversationId === null) return
     const cached = detailsCache.current.get(selectedConversationId)
     const listed = conversations.find((item) => item.id === selectedConversationId)
-    const cachedMatchesList = !listed || listed.lastMessageAt === cached?.detail.conversation.lastMessageAt
+    const cachedMatchesList = !listed || (listed.lastMessageAt === cached?.detail.conversation.lastMessageAt && listed.unreadCount === 0)
     if (cached && cachedMatchesList && Date.now() - cached.fetchedAt < 30_000) {
       setConversationDetail(cached.detail)
       setThreadLoading(false)
@@ -691,7 +800,7 @@ export default function ManagementWorkspace({ theme, token, profile, onToggleThe
   }, [isSuperadmin, notify, onSessionExpired, recipientQuery, recipientSchoolId, selectedRecipient, token, view])
 
   useEffect(() => {
-    if (view !== 'profile' || appearanceLoaded.current) return
+    if ((!isSuperadmin && view !== 'profile') || appearanceLoaded.current) return
     let active = true
     setAppearanceLoading(true)
     getJson<AccountAppearance>('/api/auth/appearance', token)
@@ -701,10 +810,14 @@ export default function ManagementWorkspace({ theme, token, profile, onToggleThe
         setAppearanceDraft(saved)
         appearanceLoaded.current = true
       })
-      .catch((reason: unknown) => { if (active) sessionError(reason) })
+      .catch((reason: unknown) => {
+        if (!active) return
+        if (reason instanceof WorkspaceApiError && reason.status === 401) onSessionExpired()
+        else if (view === 'profile') notify('error', errorText(reason), refresh)
+      })
       .finally(() => { if (active) setAppearanceLoading(false) })
     return () => { active = false }
-  }, [sessionError, token, view])
+  }, [isSuperadmin, notify, onSessionExpired, refresh, token, view])
 
   useEffect(() => {
     if (view !== 'messages' || !conversationDetail) return
@@ -727,6 +840,10 @@ export default function ManagementWorkspace({ theme, token, profile, onToggleThe
   const selectView = (next: View) => {
     setProfileOpen(false)
     setView(next)
+  }
+  const requestSignOut = () => {
+    setProfileOpen(false)
+    setConfirmSignOut(true)
   }
   const openConversation = (conversationId: number) => {
     setSelectedConversationId(conversationId)
@@ -863,7 +980,7 @@ export default function ManagementWorkspace({ theme, token, profile, onToggleThe
       setNewPassword('')
       setPasswordConfirmation('')
       notify('success', 'Your password has been updated. Sign in again with your new password.')
-      onSessionExpired()
+      endSession('Your password was updated. Sign in again with your new password.')
     } catch (reason) {
       if (reason instanceof WorkspaceApiError && reason.status === 401) onSessionExpired()
       else notify('error', 'The password could not be updated. ' + errorText(reason))
@@ -1142,21 +1259,23 @@ export default function ManagementWorkspace({ theme, token, profile, onToggleThe
 
   return <main className="management-workspace">
     <aside className="management-sidebar">
-      <button className="management-brand" type="button" onClick={() => selectView('overview')} aria-label="ClassBridge overview">
+      <button className={'management-brand' + (isSuperadmin ? ' is-superadmin' : '')} type="button" onClick={() => selectView('overview')} aria-label="ClassBridge overview">
         <img src="/images/classbridge-bridge-logo.png" alt="ClassBridge" />
-        <span>MANAGEMENT</span>
+        {!isSuperadmin && <span>MANAGEMENT</span>}
       </button>
-      <p className="management-nav-label">WORKSPACE</p>
+      {isSuperadmin
+        ? <p className="management-nav-label management-superadmin-workspace-label"><span>MANAGEMENT</span> <em>WORKSPACE</em></p>
+        : <p className="management-nav-label">WORKSPACE</p>}
       <nav className="management-nav" aria-label="Management workspace">
-        {navItems.map((item) => { const isCurrent = view === item.view || (view === 'messageCompose' && item.view === 'messages') || ((view === 'studentDetail' || view === 'studentCreate') && item.view === 'students') || ((view === 'teacherDetail' || view === 'teacherCreate') && item.view === 'teachers') || ((view === 'parentDetail' || view === 'parentCreate') && item.view === 'parents') || ((view === 'classroomDetail' || view === 'classroomCreate') && item.view === 'classrooms') || ((view === 'announcementDetail' || view === 'announcementCreate') && item.view === 'announcements') || ((view === 'schoolDetail' || view === 'schoolCreate') && item.view === 'schools') || ((view === 'administratorDetail' || view === 'administratorCreate') && item.view === 'administrators'); return <button key={item.view} className={'management-nav-link' + (isCurrent ? ' is-active' : '')} type="button" onClick={() => selectView(item.view)} aria-current={isCurrent ? 'page' : undefined}><Icon name={item.icon} /><span>{item.label}</span><i aria-hidden="true">→</i></button> })}
+        {navItems.map((item) => { const isCurrent = view === item.view || (view === 'messageCompose' && item.view === 'messages') || ((view === 'studentDetail' || view === 'studentCreate') && item.view === 'students') || ((view === 'teacherDetail' || view === 'teacherCreate') && item.view === 'teachers') || ((view === 'parentDetail' || view === 'parentCreate') && item.view === 'parents') || ((view === 'classroomDetail' || view === 'classroomCreate') && item.view === 'classrooms') || ((view === 'announcementDetail' || view === 'announcementCreate') && item.view === 'announcements') || ((view === 'schoolDetail' || view === 'schoolCreate') && item.view === 'schools') || ((view === 'administratorDetail' || view === 'administratorCreate') && item.view === 'administrators'); const showUnread = isSuperadmin && item.view === 'messages' && unreadMessageCount > 0; return <button key={item.view} className={'management-nav-link' + (isCurrent ? ' is-active' : '')} type="button" onClick={() => selectView(item.view)} aria-current={isCurrent ? 'page' : undefined} aria-label={showUnread ? `${item.label}, ${unreadMessageCount} unread ${unreadMessageCount === 1 ? 'message' : 'messages'}` : undefined}><Icon name={item.icon} /><span className="management-nav-link-label"><span>{item.label}</span>{showUnread && <UnreadBadge count={unreadMessageCount} />}</span><i aria-hidden="true">→</i></button> })}
       </nav>
       <button className="management-sidebar-footer" type="button" onClick={() => selectView('profile')} aria-label="Open administrator profile">
-        <span className="management-avatar">{initials(fullName)}</span><span><strong>{fullName}</strong><small>{profile.role === 'SCHOOL_VICE_ADMIN' ? 'Vice administrator' : isSuperadmin ? 'Superadmin' : 'School administrator'}</small></span><i aria-hidden="true">↗</i>
+        <ManagementAccountAvatar appearance={appearance} name={fullName} showPortrait={isSuperadmin} /><span><strong>{fullName}</strong><small>{profile.role === 'SCHOOL_VICE_ADMIN' ? 'Vice administrator' : isSuperadmin ? 'Superadmin' : 'School administrator'}</small></span><i aria-hidden="true">↗</i>
       </button>
     </aside>
 
     <section className="management-main">
-      <header className="management-topbar"><div className="management-breadcrumb"><span>CLASSBRIDGE</span><i>/</i><strong>{isSuperadmin ? 'PLATFORM' : 'SCHOOL OFFICE'}</strong></div><div className="management-top-actions"><button className="management-theme-button" type="button" onClick={onToggleTheme} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /><span>{theme === 'dark' ? 'Light' : 'Dark'}</span></button><div className="management-user-menu" ref={profileMenuRef}><button className="management-user-button" type="button" onClick={() => setProfileOpen((open) => !open)} aria-expanded={profileOpen} aria-haspopup="menu"><span className="management-avatar">{initials(fullName)}</span><span>{fullName}</span><i>⌄</i></button>{profileOpen && <div className="management-profile-dropdown" role="menu"><div className="management-profile-card"><span className="management-avatar">{initials(fullName)}</span><strong>{fullName}</strong><small>{savedEmail || profile.username}</small><small>{profile.schoolName || (isSuperadmin ? 'ClassBridge' : 'School administrator')}</small></div><button role="menuitem" type="button" onClick={() => selectView('profile')}>My profile <span>Account details</span></button><button role="menuitem" type="button" onClick={() => selectView('messages')}>Messages <span>{unreadMessageCount ? `${unreadMessageCount} unread` : 'Open inbox'}</span></button><button className="management-profile-signout" role="menuitem" type="button" onClick={onSignOut}>Sign out</button></div>}</div></div></header>
+      <header className="management-topbar"><div className="management-breadcrumb"><span>CLASSBRIDGE</span><i>/</i><strong>{isSuperadmin ? 'PLATFORM' : 'SCHOOL OFFICE'}</strong></div><div className="management-top-actions"><button className="management-theme-button" type="button" onClick={onToggleTheme} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /><span>{theme === 'dark' ? 'Light' : 'Dark'}</span></button><div className="management-user-menu" ref={profileMenuRef}><button className="management-user-button" type="button" onClick={() => setProfileOpen((open) => !open)} aria-expanded={profileOpen} aria-haspopup="menu" aria-label={isSuperadmin && unreadMessageCount > 0 ? `${fullName}, ${unreadMessageCount} unread ${unreadMessageCount === 1 ? 'message' : 'messages'}` : undefined}><ManagementAccountAvatar appearance={appearance} name={fullName} showPortrait={isSuperadmin} /><span className="management-user-name">{fullName}</span>{isSuperadmin && unreadMessageCount > 0 && <UnreadBadge count={unreadMessageCount} />}<i>⌄</i></button>{profileOpen && <div className="management-profile-dropdown" role="menu"><div className="management-profile-card"><ManagementAccountAvatar appearance={appearance} name={fullName} showPortrait={isSuperadmin} /><strong>{fullName}</strong><small>{savedEmail || profile.username}</small><small>{profile.schoolName || (isSuperadmin ? 'ClassBridge' : 'School administrator')}</small></div><button role="menuitem" type="button" onClick={() => selectView('profile')}>My profile <span>Account details</span></button><button role="menuitem" type="button" onClick={() => selectView('messages')} aria-label={isSuperadmin && unreadMessageCount > 0 ? `Messages, ${unreadMessageCount} unread ${unreadMessageCount === 1 ? 'message' : 'messages'}` : undefined}><strong className="management-menu-title">Messages</strong>{isSuperadmin && unreadMessageCount > 0 ? <UnreadBadge count={unreadMessageCount} /> : <span>{unreadMessageCount ? `${unreadMessageCount} unread` : 'Open inbox'}</span>}</button><button className="management-profile-signout" role="menuitem" type="button" onClick={requestSignOut}>Sign out</button></div>}</div></div></header>
 
       <div className="management-content">
         {view !== 'overview' && view !== 'profile' && <div className={'management-page-heading' + (view === 'messages' ? ' management-message-page-heading' : '')}><div className="management-page-heading-copy"><div><p className="management-eyebrow">{isSuperadmin ? 'PLATFORM MANAGEMENT' : 'YOUR SCHOOL COMMUNITY'}</p><h1>{viewTitle[view]}</h1><p>{viewDescription[view]}</p></div>{view === 'messages' && <div className="management-message-mascot" tabIndex={0} role="img" aria-label="ClassBridge mascot holding letters; hover to lift the mail" title="Hover to see today's mail"><img className="management-message-pose-rest" src="/images/beaver-message-rest.png" alt="" /><img className="management-message-pose-hover" src="/images/beaver-message-raised.png" alt="" aria-hidden="true" /><span>Mail for you</span></div>}</div><span className="management-role-pill">{profile.role.replaceAll('_', ' ')}</span></div>}
@@ -1245,13 +1364,29 @@ export default function ManagementWorkspace({ theme, token, profile, onToggleThe
             <div className="management-avatar-initial-choice"><button className={'management-avatar-choice' + (appearanceDraft.avatarType === 'INITIALS' ? ' is-selected' : '')} type="button" aria-pressed={appearanceDraft.avatarType === 'INITIALS'} onClick={() => setAppearanceDraft({ avatarType: 'INITIALS', animal: null, imageDataUrl: null })}><span className="management-avatar-option-initials">{initials(fullName)}</span><strong>Initials</strong></button></div>
             <div className="management-avatar-groups" aria-label="Animal portraits">{(['adult', 'student'] as const).map((group) => <section className="management-avatar-group" key={group}><h3>{group === 'adult' ? 'For adults' : 'For students'}</h3><div className="management-avatar-options" role="group" aria-label={group === 'adult' ? 'Adult animal portraits' : 'Student animal portraits'}>{profileAnimalOptions.filter((animal) => animal.group === group).map((animal) => <button className={'management-avatar-choice' + (appearanceDraft.avatarType === 'ANIMAL' && appearanceDraft.animal === animal.id ? ' is-selected' : '')} key={animal.id} type="button" aria-label={`${animal.name} · ${group === 'adult' ? 'Adult' : 'Student'}`} aria-pressed={appearanceDraft.avatarType === 'ANIMAL' && appearanceDraft.animal === animal.id} title={`${animal.name} · ${group === 'adult' ? 'Adult' : 'Student'}`} onClick={() => setAppearanceDraft({ avatarType: 'ANIMAL', animal: animal.id, imageDataUrl: null })}><span className="management-avatar-option-animal" style={profileAnimalArt(animal)} /><strong>{animal.name}</strong></button>)}</div></section>)}</div>
             <label className="management-avatar-upload">＋ Upload a photo<input type="file" accept="image/jpeg,image/png,image/webp" onChange={selectProfilePhoto} /></label><small className="management-avatar-hint">JPG, PNG or WebP · up to 2 MB</small><button className={'management-profile-primary-action management-avatar-save' + (appearanceSaving ? ' is-busy' : '')} type="button" disabled={appearanceSaving || appearanceLoading || JSON.stringify(appearance) === JSON.stringify(appearanceDraft)} onClick={() => void saveAppearance()}>{appearanceLoading ? 'Loading…' : appearanceSaving ? 'Saving…' : 'Save avatar'}</button>
-          </section><section className="management-section-card management-profile-panel management-profile-shortcuts"><p className="management-eyebrow">QUICK ACCESS</p><button type="button" onClick={() => selectView('messages')}><span>Messages</span><small>{unreadMessageCount ? `${unreadMessageCount} unread` : 'Open your inbox'}</small><b>↗</b></button><button type="button" onClick={() => selectView(isSuperadmin ? 'schools' : 'announcements')}><span>{isSuperadmin ? 'Schools' : 'School updates'}</span><small>{isSuperadmin ? 'Open the school directory' : 'Read recent announcements'}</small><b>↗</b></button><button className="management-profile-signout-link" type="button" onClick={onSignOut}><span>Sign out</span><small>End your administrator session</small><b>→</b></button></section></aside></div></section>}
+          </section><section className="management-section-card management-profile-panel management-profile-shortcuts"><p className="management-eyebrow">QUICK ACCESS</p><button type="button" onClick={() => selectView('messages')}><span>Messages</span><small>{unreadMessageCount ? `${unreadMessageCount} unread` : 'Open your inbox'}</small><b>↗</b></button><button type="button" onClick={() => selectView(isSuperadmin ? 'schools' : 'announcements')}><span>{isSuperadmin ? 'Schools' : 'School updates'}</span><small>{isSuperadmin ? 'Open the school directory' : 'Read recent announcements'}</small><b>↗</b></button><button className="management-profile-signout-link" type="button" onClick={requestSignOut}><span>Sign out</span><small>End your administrator session</small><b>→</b></button></section></aside></div></section>}
 
         <footer className="management-footer"><span>CLASSBRIDGE</span><i /> Clear communication, closer communities <span className="management-footer-role">{profile.role.replaceAll('_', ' ')}</span></footer>
       </div>
       {previewForm && <PreviewDialog form={previewForm} record={previewRecord} classrooms={classrooms} onClose={closePreviewForm} onSubmit={() => setPreviewNotice('This is a design preview. The form is ready for review; no records have been saved.')} notice={previewNotice} />}
       {announcementDeleteTarget && <AnnouncementDeleteDialog announcement={announcementDeleteTarget} saving={announcementDeleteSaving} onCancel={() => { if (!announcementDeleteSaving) setAnnouncementDeleteTarget(null) }} onConfirm={() => void confirmAnnouncementDelete()} />}
       {showParentCreate && <ParentCreateDialog token={token} onClose={() => setShowParentCreate(false)} onSessionExpired={onSessionExpired} onNotify={notify} onCreated={handleParentCreated} />}
+      {confirmSignOut && <SignOutConfirmDialog
+        titleId="management-signout-title"
+        name={profile.firstName?.trim() || fullName}
+        description={isSuperadmin
+          ? 'You can sign back in to the ClassBridge platform workspace whenever you’re ready.'
+          : 'You can sign back in to your school workspace whenever you’re ready.'}
+        onCancel={() => setConfirmSignOut(false)}
+        onConfirm={() => { setConfirmSignOut(false); onSignOut() }}
+      />}
+      {sessionExpired && <SessionExpiredDialog
+        titleId="management-session-expired-title"
+        description={isSuperadmin
+          ? 'Your session ended automatically for security. Sign in again to continue managing ClassBridge.'
+          : 'Your session ended automatically for security. Sign in again to continue to your school workspace.'}
+        onConfirm={() => endSession('Your session expired. Please sign in again to continue.')}
+      />}
       {toast && <ManagementToast toast={toast} onDismiss={dismissToast} />}
     </section>
   </main>
@@ -1493,17 +1628,20 @@ function TeacherCreatePage({ token, onBack, onSessionExpired, onNotify, onCreate
   const [saving, setSaving] = useState(false)
   const [created, setCreated] = useState<CreatedTeacher | null>(null)
   const [publicId, setPublicId] = useState('')
+  const [username, setUsername] = useState('')
   const [identityLookup, setIdentityLookup] = useState<TeacherIdentityLookup | null>(null)
   const [lookingUp, setLookingUp] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
+  const usernameAvailability = useUsernameAvailability(token, username, Boolean(identityLookup))
   const lookupTeacher = async () => {
     if (!/^[0-9]{12}$/.test(publicId)) { onNotify('error', 'Enter the teacher’s 12 digit ClassBridge ID.'); return }
     setLookingUp(true)
     try {
       const result = await getJson<TeacherIdentityLookup>(`/api/school-admin/teachers/identity-lookup/${encodeURIComponent(publicId)}`, token)
       setIdentityLookup(result)
+      setUsername(result.username)
       const form = formRef.current
-      if (form) for (const [name, value] of Object.entries({ firstName: result.firstName, lastName: result.lastName, username: result.username, email: result.email ?? '', phoneNumber: result.phoneNumber ?? '' })) {
+      if (form) for (const [name, value] of Object.entries({ firstName: result.firstName, lastName: result.lastName, email: result.email ?? '', phoneNumber: result.phoneNumber ?? '' })) {
         const field = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null
         if (field) field.value = value
       }
@@ -1516,6 +1654,7 @@ function TeacherCreatePage({ token, onBack, onSessionExpired, onNotify, onCreate
   }
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (!identityLookup && (usernameAvailability === 'taken' || usernameAvailability === 'checking')) return
     const data = new FormData(event.currentTarget)
     setSaving(true)
     try {
@@ -1538,7 +1677,7 @@ function TeacherCreatePage({ token, onBack, onSessionExpired, onNotify, onCreate
   }
   return <section className="management-teacher-create-page">
     <button className="management-student-back-link" type="button" onClick={onBack}>← Back to teachers</button>
-    {created ? <section className="management-section-card management-directory-card management-teacher-created-card"><div className="management-section-heading"><div><p className="management-eyebrow">SCHOOL TEAM · COMPLETE</p><h2>{created.initialPassword ? 'Teacher account created' : 'Teacher transferred to this school'}</h2></div><span className="management-created-mark" aria-hidden="true">✓</span></div><div className="management-student-created-summary"><strong>{created.firstName} {created.lastName}</strong><span>ClassBridge ID · {created.publicId}</span><span>Username · {created.username}</span>{created.branch && <span>School branch · {created.branch}</span>}{created.email && <span>Email · {created.email}</span>}</div>{created.initialPassword ? <section className="management-student-credentials" aria-live="polite"><p className="management-eyebrow">FIRST SIGN-IN · SHOWN ONCE</p><div><small>USERNAME</small><strong>{created.username}</strong></div><div><small>TEMPORARY PASSWORD</small><strong>{created.initialPassword}</strong></div><p>Share these details securely. The teacher will be asked to choose a new password before using the workspace.</p></section> : <div className="management-global-info"><strong>Existing account retained</strong><span>The teacher keeps the same username and password. No new temporary password was generated.</span></div>}<div className="management-student-created-actions"><span>The account is now in your school directory.</span><button className="management-teacher-action-button" type="button" onClick={onBack}>Return to teachers <Icon name="arrow" /></button></div></section> : <section className="management-section-card management-directory-card management-teacher-create-card"><div className="management-section-heading"><div><p className="management-eyebrow">SCHOOL TEAM</p><h2>Teacher information</h2></div></div><form ref={formRef} className="management-form management-teacher-create-form" onSubmit={(event) => void handleSubmit(event)}><div className="management-global-info management-teacher-signin-note"><span className="management-student-note-mascot is-static" aria-hidden="true"><img className="management-pose-rest" src="/images/beaver-guide-cutout.png" alt="" /></span><span className="management-student-note-copy"><strong>New teacher or transfer?</strong><span>Enter a ClassBridge ID to find an existing teacher. The previous school must archive the teacher before transfer.</span></span></div><div className="management-form-grid"><label className="management-form-field management-form-wide"><span>Existing teacher ClassBridge ID · optional</span><div className="management-parent-link-student"><input value={publicId} onChange={(event) => { setPublicId(event.target.value.replace(/\D/g, '').slice(0, 12)); setIdentityLookup(null) }} inputMode="numeric" maxLength={12} placeholder="12 digit teacher ID" /><button className="management-parent-inline-button is-primary" type="button" onClick={() => void lookupTeacher()} disabled={lookingUp || publicId.length !== 12}>{lookingUp ? 'Searching…' : 'Find teacher'}</button></div></label><label className="management-form-field"><span>First name</span><input name="firstName" autoComplete="given-name" maxLength={100} placeholder="Teacher first name" required /></label><label className="management-form-field"><span>Last name</span><input name="lastName" autoComplete="family-name" maxLength={100} placeholder="Teacher last name" required /></label><label className="management-form-field"><span>Username</span><input name="username" autoComplete="username" maxLength={255} placeholder="Choose a unique username" required={!identityLookup} readOnly={Boolean(identityLookup)} /></label><label className="management-form-field"><span>Branch · this school</span><select name="branch" defaultValue=""><option value="">Select a branch</option>{teacherBranchOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label><label className="management-form-field"><span>Email address · optional</span><input name="email" type="email" autoComplete="email" maxLength={254} placeholder="name@school.edu" /></label><label className="management-form-field"><span>Phone number · optional</span><input name="phoneNumber" type="tel" autoComplete="tel" maxLength={32} placeholder="Teacher phone number" /></label></div>{identityLookup && <p className="management-table-muted">Found {identityLookup.firstName} {identityLookup.lastName}. Contact details are prefilled; update them if needed. Previous branch: {identityLookup.previousBranch || 'not listed'}.</p>}{!identityLookup && <div className="management-global-info management-teacher-signin-note"><span className="management-student-note-mascot is-static" aria-hidden="true"><img className="management-pose-rest" src="/images/beaver-guide-cutout.png" alt="" /></span><span className="management-student-note-copy"><strong>Initial sign-in details</strong><span>A temporary password will be generated and shown once. The teacher must change it before entering the workspace.</span></span></div>}<footer className="management-student-form-actions"><span>Teacher accounts are active at one school at a time.</span><button className="management-teacher-action-button" type="submit" disabled={saving}>{saving ? (identityLookup ? 'Transferring…' : 'Creating…') : (identityLookup ? 'Transfer teacher to school' : 'Create teacher account')} <Icon name="arrow" /></button></footer></form></section>}
+    {created ? <section className="management-section-card management-directory-card management-teacher-created-card"><div className="management-section-heading"><div><p className="management-eyebrow">SCHOOL TEAM · COMPLETE</p><h2>{created.initialPassword ? 'Teacher account created' : 'Teacher transferred to this school'}</h2></div><span className="management-created-mark" aria-hidden="true">✓</span></div><div className="management-student-created-summary"><strong>{created.firstName} {created.lastName}</strong><span>ClassBridge ID · {created.publicId}</span><span>Username · {created.username}</span>{created.branch && <span>School branch · {created.branch}</span>}{created.email && <span>Email · {created.email}</span>}</div>{created.initialPassword ? <section className="management-student-credentials" aria-live="polite"><p className="management-eyebrow">FIRST SIGN-IN · SHOWN ONCE</p><div><small>USERNAME</small><strong>{created.username}</strong></div><div><small>TEMPORARY PASSWORD</small><strong>{created.initialPassword}</strong></div><p>Share these details securely. The teacher will be asked to choose a new password before using the workspace.</p></section> : <div className="management-global-info"><strong>Existing account retained</strong><span>The teacher keeps the same username and password. No new temporary password was generated.</span></div>}<div className="management-student-created-actions"><span>The account is now in your school directory.</span><button className="management-teacher-action-button" type="button" onClick={onBack}>Return to teachers <Icon name="arrow" /></button></div></section> : <section className="management-section-card management-directory-card management-teacher-create-card"><div className="management-section-heading"><div><p className="management-eyebrow">SCHOOL TEAM</p><h2>Teacher information</h2></div></div><form ref={formRef} className="management-form management-teacher-create-form" onSubmit={(event) => void handleSubmit(event)}><div className="management-global-info management-teacher-signin-note"><span className="management-student-note-mascot is-static" aria-hidden="true"><img className="management-pose-rest" src="/images/beaver-guide-cutout.png" alt="" /></span><span className="management-student-note-copy"><strong>New teacher or transfer?</strong><span>Enter a ClassBridge ID to find an existing teacher. The previous school must archive the teacher before transfer.</span></span></div><div className="management-form-grid"><label className="management-form-field management-form-wide"><span>Existing teacher ClassBridge ID · optional</span><div className="management-parent-link-student"><input value={publicId} onChange={(event) => { setPublicId(event.target.value.replace(/\D/g, '').slice(0, 12)); setIdentityLookup(null); setUsername('') }} inputMode="numeric" maxLength={12} placeholder="12 digit teacher ID" /><button className="management-parent-inline-button is-primary" type="button" onClick={() => void lookupTeacher()} disabled={lookingUp || publicId.length !== 12}>{lookingUp ? 'Searching…' : 'Find teacher'}</button></div></label><label className="management-form-field"><span>First name</span><input name="firstName" autoComplete="given-name" maxLength={100} placeholder="Teacher first name" required /></label><label className="management-form-field"><span>Last name</span><input name="lastName" autoComplete="family-name" maxLength={100} placeholder="Teacher last name" required /></label><label className="management-form-field"><span>Username</span><input name="username" autoComplete="username" maxLength={255} placeholder="Choose a unique username" value={username} onChange={(event) => setUsername(event.target.value)} required={!identityLookup} readOnly={Boolean(identityLookup)} aria-invalid={usernameAvailability === 'taken'} /><UsernameAvailabilityHint status={usernameAvailability} /></label><label className="management-form-field"><span>Branch · this school</span><select name="branch" defaultValue=""><option value="">Select a branch</option>{teacherBranchOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label><label className="management-form-field"><span>Email address · optional</span><input name="email" type="email" autoComplete="email" maxLength={254} placeholder="name@school.edu" /></label><label className="management-form-field"><span>Phone number · optional</span><input name="phoneNumber" type="tel" autoComplete="tel" maxLength={32} placeholder="Teacher phone number" /></label></div>{identityLookup && <p className="management-table-muted">Found {identityLookup.firstName} {identityLookup.lastName}. Contact details are prefilled; update them if needed. Previous branch: {identityLookup.previousBranch || 'not listed'}.</p>}{!identityLookup && <div className="management-global-info management-teacher-signin-note"><span className="management-student-note-mascot is-static" aria-hidden="true"><img className="management-pose-rest" src="/images/beaver-guide-cutout.png" alt="" /></span><span className="management-student-note-copy"><strong>Initial sign-in details</strong><span>A temporary password will be generated and shown once. The teacher must change it before entering the workspace.</span></span></div>}<footer className="management-student-form-actions"><span>Teacher accounts are active at one school at a time.</span><button className="management-teacher-action-button" type="submit" disabled={saving || (!identityLookup && (usernameAvailability === 'taken' || usernameAvailability === 'checking'))}>{saving ? (identityLookup ? 'Transferring…' : 'Creating…') : (identityLookup ? 'Transfer teacher to school' : 'Create teacher account')} <Icon name="arrow" /></button></footer></form></section>}
   </section>
 }
 
@@ -1917,6 +2056,7 @@ function ParentDetails({ parent, parentChoices, loading, error, token, onBack, o
 function StudentCreatePage({ classrooms, parents, token, onBack, onSessionExpired, onNotify, onCreated, onAddParent }: { classrooms: Classroom[]; parents: SchoolParent[]; token: string; onBack: () => void; onSessionExpired: () => void; onNotify: (kind: WorkspaceToast['kind'], message: string) => void; onCreated: () => void; onAddParent: () => void }) {
   const [selectedClassroomId, setSelectedClassroomId] = useState('')
   const [selectedParentUsername, setSelectedParentUsername] = useState('')
+  const [studentUsername, setStudentUsername] = useState('')
   const [parentSearch, setParentSearch] = useState('')
   const [parentPickerOpen, setParentPickerOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -1927,6 +2067,7 @@ function StudentCreatePage({ classrooms, parents, token, onBack, onSessionExpire
   const formRef = useRef<HTMLFormElement>(null)
   const selectedClassroom = classrooms.find((classroom) => String(classroom.id) === selectedClassroomId)
   const highSchool = (selectedClassroom?.gradeLevel ?? 0) >= 9
+  const usernameAvailability = useUsernameAvailability(token, studentUsername, !highSchool || Boolean(identityLookup?.hasStudentAccount))
   const filteredParents = parents.filter((parent) => `${parent.firstName} ${parent.lastName} ${parent.username} ${parent.email ?? ''}`.toLowerCase().includes(parentSearch.trim().toLowerCase()))
 
   const lookupStudent = async () => {
@@ -1935,6 +2076,7 @@ function StudentCreatePage({ classrooms, parents, token, onBack, onSessionExpire
     try {
       const result = await getJson<StudentIdentityLookup>(`/api/school-admin/students/identity-lookup/${encodeURIComponent(publicId)}`, token)
       setIdentityLookup(result)
+      setStudentUsername(result.studentUsername ?? '')
       const form = formRef.current
       if (form) {
         for (const [name, value] of Object.entries({ firstName: result.firstName, lastName: result.lastName, schoolNumber: result.previousSchoolNumber, studentUsername: result.studentUsername ?? '', email: result.email ?? '', phoneNumber: result.phoneNumber ?? '' })) {
@@ -1953,6 +2095,7 @@ function StudentCreatePage({ classrooms, parents, token, onBack, onSessionExpire
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (highSchool && !identityLookup?.hasStudentAccount && (usernameAvailability === 'taken' || usernameAvailability === 'checking')) return
     const formData = new FormData(event.currentTarget)
     setSaving(true)
     try {
@@ -1989,7 +2132,7 @@ function StudentCreatePage({ classrooms, parents, token, onBack, onSessionExpire
       <div className="management-section-heading"><div><p className="management-eyebrow">SCHOOL ROSTER</p><h2>Student information</h2></div></div>
       {classrooms.length === 0 ? <div className="management-empty">Create a classroom before enrolling a student.</div> : <form ref={formRef} className="management-form management-student-create-form" onSubmit={(event) => void handleSubmit(event)}>
         <div className="management-global-info management-student-signin-note"><span className="management-student-note-mascot is-static" aria-hidden="true"><img className="management-pose-rest" src="/images/beaver-guide-cutout.png" alt="" /></span><span className="management-student-note-copy"><strong>New student or transfer?</strong><span>For a transfer, enter the student’s ClassBridge ID to load their shared details. The previous school must archive the student first.</span></span></div>
-        <div className="management-form-grid"><label className="management-form-field management-form-wide"><span>Existing student ClassBridge ID · optional</span><div className="management-parent-link-student"><input value={publicId} onChange={(event) => { setPublicId(event.target.value.replace(/\D/g, '').slice(0, 12)); setIdentityLookup(null) }} inputMode="numeric" maxLength={12} placeholder="12 digit student ID" /><button className="management-parent-inline-button is-primary" type="button" onClick={() => void lookupStudent()} disabled={lookingUp || publicId.length !== 12}>{lookingUp ? 'Searching…' : 'Find student'}</button></div></label></div>
+        <div className="management-form-grid"><label className="management-form-field management-form-wide"><span>Existing student ClassBridge ID · optional</span><div className="management-parent-link-student"><input value={publicId} onChange={(event) => { setPublicId(event.target.value.replace(/\D/g, '').slice(0, 12)); setIdentityLookup(null); setStudentUsername('') }} inputMode="numeric" maxLength={12} placeholder="12 digit student ID" /><button className="management-parent-inline-button is-primary" type="button" onClick={() => void lookupStudent()} disabled={lookingUp || publicId.length !== 12}>{lookingUp ? 'Searching…' : 'Find student'}</button></div></label></div>
         {identityLookup && <p className="management-table-muted">Found {identityLookup.firstName} {identityLookup.lastName} from {identityLookup.previousSchoolName}. You can change the name and school number for this school.</p>}
         <div className="management-form-grid">
           <label className="management-form-field"><span>First name</span><input name="firstName" autoComplete="given-name" maxLength={100} placeholder="Student first name" required /></label>
@@ -2000,7 +2143,7 @@ function StudentCreatePage({ classrooms, parents, token, onBack, onSessionExpire
         {selectedClassroom && <>
           <div className="management-student-create-section"><p className="management-eyebrow">ACCOUNT ACCESS</p><span>{highSchool ? 'High-school students sign in with their own account.' : 'Connect this student to an existing parent account.'}</span></div>
           <div className="management-form-grid">
-            {highSchool && <label className="management-form-field"><span>Student username</span><input name="studentUsername" autoComplete="off" maxLength={255} placeholder={identityLookup?.hasStudentAccount ? 'Existing username is retained' : 'Choose a unique username'} required={!identityLookup?.hasStudentAccount} readOnly={Boolean(identityLookup?.hasStudentAccount)} /></label>}
+            {highSchool && <label className="management-form-field"><span>Student username</span><input name="studentUsername" autoComplete="off" maxLength={255} placeholder={identityLookup?.hasStudentAccount ? 'Existing username is retained' : 'Choose a unique username'} value={studentUsername} onChange={(event) => setStudentUsername(event.target.value)} required={!identityLookup?.hasStudentAccount} readOnly={Boolean(identityLookup?.hasStudentAccount)} aria-invalid={usernameAvailability === 'taken'} /><UsernameAvailabilityHint status={usernameAvailability} /></label>}
             <div className={'management-form-field management-parent-picker' + (highSchool ? '' : ' management-form-wide')}>
               <label htmlFor="student-parent-search"><span>Parent account{highSchool ? ' · optional' : ''}</span></label>
               <input id="student-parent-search" type="search" autoComplete="off" value={parentSearch} placeholder="Search this school or enter an existing parent username" aria-expanded={parentPickerOpen} aria-controls="student-parent-options" aria-autocomplete="list" onFocus={() => setParentPickerOpen(true)} onBlur={() => setParentPickerOpen(false)} onChange={(event) => { setParentSearch(event.target.value); setSelectedParentUsername(''); setParentPickerOpen(true) }} onKeyDown={(event) => { if (event.key === 'Escape') setParentPickerOpen(false); if (event.key === 'Enter' && parentPickerOpen && filteredParents.length) { event.preventDefault(); const parent = filteredParents[0]; setSelectedParentUsername(parent.username); setParentSearch(`${parent.firstName} ${parent.lastName} · ${parent.username}`); setParentPickerOpen(false) } }} />
@@ -2014,7 +2157,7 @@ function StudentCreatePage({ classrooms, parents, token, onBack, onSessionExpire
             {!identityLookup?.hasStudentAccount && <div className="management-global-info management-student-signin-note"><span className="management-student-note-mascot is-static" aria-hidden="true"><img className="management-pose-rest" src="/images/beaver-guide-cutout.png" alt="" /></span><span className="management-student-note-copy"><strong>Initial sign-in details</strong><span>A temporary password will be generated and shown once. The student must change it before entering the workspace.</span></span></div>}
           </>}
         </>}
-        <footer className="management-student-form-actions"><span>Student records are created in this school only.</span><button className="management-student-create-submit" type="submit" disabled={saving || !selectedClassroom || (!highSchool && !selectedParentUsername)}>{saving ? 'Creating…' : 'Create student profile'} <Icon name="arrow" /></button></footer>
+        <footer className="management-student-form-actions"><span>Student records are created in this school only.</span><button className="management-student-create-submit" type="submit" disabled={saving || !selectedClassroom || (!highSchool && !selectedParentUsername) || (highSchool && !identityLookup?.hasStudentAccount && (usernameAvailability === 'taken' || usernameAvailability === 'checking'))}>{saving ? 'Creating…' : 'Create student profile'} <Icon name="arrow" /></button></footer>
       </form>}
     </section>}
   </section>
@@ -2051,9 +2194,12 @@ function ParentRosterMascots() {
 function ParentCreateDialog({ token, onClose, onSessionExpired, onNotify, onCreated }: { token: string; onClose: () => void; onSessionExpired: () => void; onNotify: (kind: WorkspaceToast['kind'], message: string) => void; onCreated: (parent: CreatedParent | SchoolParent) => void }) {
   const [saving, setSaving] = useState(false)
   const [completed, setCompleted] = useState<CreatedParent | null>(null)
+  const [username, setUsername] = useState('')
+  const usernameAvailability = useUsernameAvailability(token, username)
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (usernameAvailability === 'taken' || usernameAvailability === 'checking') return
     const data = new FormData(event.currentTarget)
     setSaving(true)
     try {
@@ -2084,8 +2230,8 @@ function ParentCreateDialog({ token, onClose, onSessionExpired, onNotify, onCrea
       </> : <>
         <div className="management-parent-directory-note management-parent-directory-note-with-mascot"><div><strong>One account for this school</strong><span>Creating this account does not grant access to student records. Link the parent to a student in this school to provide access.</span></div><StaticGuideMascot /></div>
         <form className="management-form" onSubmit={(event) => void handleSubmit(event)}>
-        <div className="management-form-grid"><label className="management-form-field"><span>First name</span><input name="firstName" autoComplete="given-name" maxLength={100} required /></label><label className="management-form-field"><span>Last name</span><input name="lastName" autoComplete="family-name" maxLength={100} required /></label><label className="management-form-field management-form-wide"><span>Username</span><input name="username" autoComplete="off" maxLength={255} required /></label><label className="management-form-field"><span>Email address · optional</span><input name="email" type="email" autoComplete="email" maxLength={254} /></label><label className="management-form-field"><span>Phone number · optional</span><input name="phoneNumber" type="tel" autoComplete="tel" maxLength={32} /></label></div>
-        <footer className="management-modal-actions"><button className="management-secondary-button" type="button" onClick={onClose} disabled={saving}>Cancel</button><button className="management-primary-button" type="submit" disabled={saving}>{saving ? 'Creating…' : 'Create parent account'}</button></footer>
+        <div className="management-form-grid"><label className="management-form-field"><span>First name</span><input name="firstName" autoComplete="given-name" maxLength={100} required /></label><label className="management-form-field"><span>Last name</span><input name="lastName" autoComplete="family-name" maxLength={100} required /></label><label className="management-form-field management-form-wide"><span>Username</span><input name="username" autoComplete="off" maxLength={255} value={username} onChange={(event) => setUsername(event.target.value)} required aria-invalid={usernameAvailability === 'taken'} /><UsernameAvailabilityHint status={usernameAvailability} /></label><label className="management-form-field"><span>Email address · optional</span><input name="email" type="email" autoComplete="email" maxLength={254} /></label><label className="management-form-field"><span>Phone number · optional</span><input name="phoneNumber" type="tel" autoComplete="tel" maxLength={32} /></label></div>
+        <footer className="management-modal-actions"><button className="management-secondary-button" type="button" onClick={onClose} disabled={saving}>Cancel</button><button className="management-primary-button" type="submit" disabled={saving || usernameAvailability === 'taken' || usernameAvailability === 'checking'}>{saving ? 'Creating…' : 'Create parent account'}</button></footer>
         </form>
       </>}
     </section>
@@ -2587,6 +2733,7 @@ function SchoolAdministratorsPanel({ school, schoolActive, token, onOpenAdminist
   const [assignOpen, setAssignOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [roleFilter, setRoleFilter] = useState<'all' | AdministratorRole>('all')
+  const [confirmAssignCandidate, setConfirmAssignCandidate] = useState<SchoolAdministrator | null>(null)
   const [assigningId, setAssigningId] = useState<number | null>(null)
   const [confirmUnassignId, setConfirmUnassignId] = useState<number | null>(null)
   const [unassigningId, setUnassigningId] = useState<number | null>(null)
@@ -2656,6 +2803,7 @@ function SchoolAdministratorsPanel({ school, schoolActive, token, onOpenAdminist
       })
       setAssigned((current) => [...current.filter((item) => item.userAccountId !== assignedAdmin.userAccountId), assignedAdmin].sort(compareSchoolAdministrators))
       setAvailable((current) => current.filter((item) => item.userAccountId !== assignedAdmin.userAccountId))
+      setConfirmAssignCandidate(null)
       onNotify('success', `${administratorFullName(assignedAdmin)} assigned to ${school.name}.`)
     } catch (reason) {
       handleError(reason)
@@ -2729,7 +2877,7 @@ function SchoolAdministratorsPanel({ school, schoolActive, token, onOpenAdminist
         <td><span className="management-person-cell"><span className="management-table-avatar">{initials(administratorFullName(candidate))}</span><span><strong>{administratorFullName(candidate)}</strong><small>{candidate.username}</small></span></span></td>
         <td>{administratorRoleLabel[candidate.role]}</td>
         <td><span className="management-student-status is-active"><i />Active</span></td>
-        <td><button className="management-teacher-detail-button" type="button" disabled={assigningId !== null} onClick={() => void handleAssign(candidate)}>{assigningId === candidate.userAccountId ? 'Assigning…' : 'Assign to school'} <Icon name="arrow" /></button></td>
+        <td><button className="management-teacher-detail-button" type="button" disabled={assigningId !== null} onClick={() => setConfirmAssignCandidate(candidate)}>{assigningId === candidate.userAccountId ? 'Assigning…' : 'Assign to school'} <Icon name="arrow" /></button></td>
       </tr>)}</tbody></table></div> : <div className="management-empty">{assignedPrincipal && roleFilter === 'SCHOOL_ADMIN' ? 'This school already has a school administrator assigned. Choose Vice administrator to add vice administrators.' : query.trim() || roleFilter !== 'all' ? 'No eligible administrators match this filter.' : 'No unassigned administrator accounts are currently available.'}</div>}
 
       <div className="management-parent-directory-note management-parent-directory-note-with-mascot management-superadmin-mascot-note">
@@ -2778,6 +2926,25 @@ function SchoolAdministratorsPanel({ school, schoolActive, token, onOpenAdminist
         <StaticGuideMascot />
       </div>}
     </>}
+    {confirmAssignCandidate && schoolActive && <ManagementConfirmDialog
+      titleId="management-admin-assign-title"
+      eyebrow="SCHOOL LEADERSHIP"
+      title="Assign administrator to school?"
+      description={`Confirm that you want to assign ${administratorFullName(confirmAssignCandidate)} to ${school.name}.`}
+      details={[
+        { label: 'School', value: school.name },
+        { label: 'Administrator', value: `${administratorFullName(confirmAssignCandidate)} (${confirmAssignCandidate.username})` },
+        { label: 'Role in school', value: administratorRoleLabel[confirmAssignCandidate.role] },
+      ]}
+      confirmLabel={assigningId === confirmAssignCandidate.userAccountId ? 'Assigning…' : 'Confirm assignment'}
+      cancelLabel="Cancel"
+      tone="primary"
+      busy={assigningId !== null}
+      mascot="guide"
+      bubble="One step at a time!"
+      onCancel={() => { if (assigningId === null) setConfirmAssignCandidate(null) }}
+      onConfirm={() => void handleAssign(confirmAssignCandidate)}
+    />}
   </section>
 }
 
@@ -2785,7 +2952,7 @@ const administratorLevelFilterLabel = 'Education level'
 
 function administratorFullName(admin: { firstName: string; lastName: string }) { return `${admin.firstName} ${admin.lastName}`.trim() }
 function sameAdministratorFilters(first: AdministratorFilters, second: AdministratorFilters) {
-  return first.query === second.query && first.role === second.role && first.level === second.level && first.schoolId === second.schoolId && first.page === second.page
+  return first.query === second.query && first.role === second.role && first.status === second.status && first.level === second.level && first.schoolId === second.schoolId && first.page === second.page
 }
 
 function AdministratorDirectory({ schools, token, filters, onFiltersChange, onAdd, onOpen, onSessionExpired, onNotify }: { schools: School[]; token: string; filters: AdministratorFilters; onFiltersChange: (next: AdministratorFilters) => void; onAdd: () => void; onOpen: (admin: SchoolAdministrator) => void; onSessionExpired: () => void; onNotify: (kind: WorkspaceToast['kind'], message: string) => void }) {
@@ -2810,6 +2977,7 @@ function AdministratorDirectory({ schools, token, filters, onFiltersChange, onAd
     const params = new URLSearchParams({ page: String(filters.page), size: '10' })
     if (filters.query) params.set('query', filters.query)
     if (filters.role !== 'all') params.set('role', filters.role)
+    if (filters.status !== 'all') params.set('active', filters.status === 'active' ? 'true' : 'false')
     if (filters.level !== 'all') params.set('educationLevel', filters.level)
     if (filters.schoolId) params.set('schoolId', filters.schoolId)
     setLoading(true)
@@ -2827,7 +2995,7 @@ function AdministratorDirectory({ schools, token, filters, onFiltersChange, onAd
 
   const schoolChoices = useMemo(() => schools.filter((school) => filters.level === 'all' || school.educationLevel === filters.level).sort((first, second) => first.name.localeCompare(second.name, 'tr', { sensitivity: 'base' })), [filters.level, schools])
   const update = (patch: Partial<AdministratorFilters>) => { const next = { ...filters, page: 0, ...patch }; if (!sameAdministratorFilters(filters, next)) onFiltersChange(next) }
-  const hasFilters = Boolean(filters.query || filters.role !== 'all' || filters.level !== 'all' || filters.schoolId)
+  const hasFilters = Boolean(filters.query || filters.role !== 'all' || filters.status !== 'all' || filters.level !== 'all' || filters.schoolId)
   const admins = result?.content ?? []
   const roleTabs: { value: AdministratorFilters['role']; label: string }[] = [{ value: 'all', label: 'All roles' }, { value: 'SCHOOL_ADMIN', label: 'Administrators' }, { value: 'SCHOOL_VICE_ADMIN', label: 'Vice administrators' }]
 
@@ -2835,6 +3003,7 @@ function AdministratorDirectory({ schools, token, filters, onFiltersChange, onAd
     <div className="management-section-heading"><div><p className="management-eyebrow">SCHOOL LEADERSHIP</p><h2>School administrators</h2></div><button className="management-teacher-add-button" type="button" onClick={onAdd}><Icon name="plus" /> Add administrator</button></div>
     <div className="management-table-tools management-student-tools">
       <label className="management-search management-student-search"><Icon name="search" /><input value={queryDraft} onChange={(event) => setQueryDraft(event.target.value)} placeholder="Search by name or username" aria-label="Search administrators by name or username" /></label>
+      <label className="management-student-filter"><span>STATUS</span><select aria-label="Filter administrators by account status" value={filters.status} onChange={(event) => update({ status: event.target.value as AdministratorFilters['status'] })}><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Archived</option></select></label>
       <label className="management-student-filter"><span>{administratorLevelFilterLabel.toUpperCase()}</span><select aria-label="Filter administrators by education level" value={filters.level} onChange={(event) => { const level = event.target.value as AdministratorFilters['level']; const keepSchool = level === 'all' || schools.some((school) => String(school.id) === filters.schoolId && school.educationLevel === level); update({ level, schoolId: keepSchool ? filters.schoolId : '' }) }}><option value="all">All levels</option>{schoolLevelOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
       <label className="management-student-filter"><span>SCHOOL</span><select aria-label="Filter administrators by school" value={filters.schoolId} onChange={(event) => update({ schoolId: event.target.value })}><option value="">All schools</option>{schoolChoices.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}</select></label>
       <div className="management-student-tabs" role="group" aria-label="Filter by role">{roleTabs.map((tab) => <button key={tab.value} className={filters.role === tab.value ? 'is-selected' : ''} type="button" aria-pressed={filters.role === tab.value} onClick={() => update({ role: tab.value })}>{tab.label}</button>)}</div>
@@ -2863,14 +3032,16 @@ function OneTimeCredentialsPanel({ credentials, onHide }: { credentials: OneTime
 function AdministratorCreatePage({ schools, token, onBack, onSessionExpired, onNotify, onCreated }: { schools: School[]; token: string; onBack: () => void; onSessionExpired: () => void; onNotify: (kind: WorkspaceToast['kind'], message: string) => void; onCreated: () => void }) {
   const [schoolId, setSchoolId] = useState('')
   const [role, setRole] = useState<AdministratorRole>('SCHOOL_ADMIN')
+  const [username, setUsername] = useState('')
   const [saving, setSaving] = useState(false)
+  const usernameAvailability = useUsernameAvailability(token, username)
   // One-time passwords stay in component state only; leaving this screen discards them.
   const [created, setCreated] = useState<{ account: SessionAdministrator; credentials: OneTimeCredentials } | null>(null)
   const school = schools.find((item) => String(item.id) === schoolId)
   const sortedSchools = useMemo(() => [...schools].sort((first, second) => first.name.localeCompare(second.name, 'tr', { sensitivity: 'base' })), [schools])
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (saving) return
+    if (saving || usernameAvailability === 'taken' || usernameAvailability === 'checking') return
     const data = new FormData(event.currentTarget)
     const text = (key: string) => String(data.get(key) ?? '').trim()
     if (!text('firstName') || !text('lastName') || !text('username')) { onNotify('error', 'Enter the first name, last name, and username.'); return }
@@ -2904,13 +3075,13 @@ function AdministratorCreatePage({ schools, token, onBack, onSessionExpired, onN
         <div className="management-form-grid">
           <label className="management-form-field management-superadmin-wide-field"><span>School · optional</span><select value={schoolId} onChange={(event) => setSchoolId(event.target.value)} disabled={saving}><option value="">Leave unassigned — assign from school details</option>{sortedSchools.map((item) => <option key={item.id} value={item.id}>{item.name} · {schoolLevelLabel[item.educationLevel]} · {item.district}</option>)}</select></label>
           <label className="management-form-field"><span>Role</span><select value={role} onChange={(event) => setRole(event.target.value as AdministratorRole)} disabled={saving}><option value="SCHOOL_ADMIN">School administrator</option><option value="SCHOOL_VICE_ADMIN">Vice administrator</option></select></label>
-          <label className="management-form-field"><span>Username</span><input name="username" autoComplete="off" maxLength={255} placeholder="Choose a unique username" disabled={saving} required /></label>
+          <label className="management-form-field"><span>Username</span><input name="username" autoComplete="off" maxLength={255} placeholder="Choose a unique username" value={username} onChange={(event) => setUsername(event.target.value)} disabled={saving} required aria-invalid={usernameAvailability === 'taken'} /><UsernameAvailabilityHint status={usernameAvailability} /></label>
           <label className="management-form-field"><span>First name</span><input name="firstName" autoComplete="off" maxLength={100} placeholder="First name" disabled={saving} required /></label>
           <label className="management-form-field"><span>Last name</span><input name="lastName" autoComplete="off" maxLength={100} placeholder="Last name" disabled={saving} required /></label>
           <label className="management-form-field"><span>Email address · optional</span><input name="email" type="email" autoComplete="off" maxLength={254} placeholder="name@school.edu" disabled={saving} /></label>
           <label className="management-form-field"><span>Phone number · optional</span><input name="phoneNumber" type="tel" autoComplete="off" maxLength={32} placeholder="Phone number" disabled={saving} /></label>
         </div>
-        <footer className="management-student-form-actions"><span>A temporary password is generated and shown once.</span><button className="management-teacher-action-button" type="submit" disabled={saving}>{saving ? 'Creating…' : 'Create administrator'} <Icon name="arrow" /></button></footer>
+        <footer className="management-student-form-actions"><span>A temporary password is generated and shown once.</span><button className="management-teacher-action-button" type="submit" disabled={saving || usernameAvailability === 'taken' || usernameAvailability === 'checking'}>{saving ? 'Creating…' : 'Create administrator'} <Icon name="arrow" /></button></footer>
       </form>
     </section>}
   </section>
@@ -2925,6 +3096,7 @@ function AdministratorDetails({ admin, token, onBack, onOpenSchool, onSessionExp
   const [saving, setSaving] = useState(false)
   const [busy, setBusy] = useState(false)
   const [statusAction, setStatusAction] = useState<'archive' | 'restore' | null>(null)
+  const [confirmReset, setConfirmReset] = useState(false)
   const [credentials, setCredentials] = useState<OneTimeCredentials | null>(null)
 
   useEffect(() => {
@@ -3012,10 +3184,12 @@ function AdministratorDetails({ admin, token, onBack, onOpenSchool, onSessionExp
     setCredentials(null)
     try {
       const result = await postJson<AdminPasswordReset>(`/api/superadmin/accounts/${detail.userAccountId}/password-reset`, token, {})
+      setConfirmReset(false)
       setCredentials({ kind: 'reset', userAccountId: result.userAccountId, username: result.username, password: result.temporaryPassword })
       setDetail((current) => ({ ...current, mustChangePassword: true }))
       onNotify('success', 'A temporary password was generated. Share it securely with the administrator.')
     } catch (reason) {
+      setConfirmReset(false)
       if (reason instanceof WorkspaceApiError && reason.status === 401) onSessionExpired()
       else onNotify('error', errorText(reason))
     } finally { setBusy(false) }
@@ -3057,7 +3231,7 @@ function AdministratorDetails({ admin, token, onBack, onOpenSchool, onSessionExp
           <div className="management-teacher-form-actions">
             <span>{detail.active ? 'Profile and role updates apply to this administrator account. Username and self-service contact details are read-only here.' : 'Archived accounts are read-only until restored.'}</span>
             <div className="management-student-action-buttons">
-              {detail.active && <button className="management-student-secondary-action" type="button" onClick={() => void handleReset()} disabled={busy || saving || changed} aria-busy={busy && !statusAction} title={changed ? 'Save or discard unsaved changes first.' : undefined}>{busy && !statusAction ? 'Working…' : 'Reset password'}</button>}
+              {detail.active && <button className="management-student-secondary-action" type="button" onClick={() => setConfirmReset(true)} disabled={busy || saving || changed} aria-busy={busy && !statusAction} title={changed ? 'Save or discard unsaved changes first.' : undefined}>{busy && !statusAction ? 'Working…' : 'Reset password'}</button>}
               <button className={detail.active ? 'management-student-archive-button' : 'management-student-secondary-action'} type="button" onClick={() => setStatusAction(detail.active ? 'archive' : 'restore')} disabled={busy || saving || (detail.active && (!canArchive || changed))} aria-busy={busy && statusAction !== null} title={detail.active && !canArchive ? 'Assign another active administrator to this school before archiving.' : detail.active && changed ? 'Save or discard unsaved changes first.' : undefined}>{detail.active ? 'Archive administrator' : 'Restore administrator'}</button>
               <button className="management-student-save-button" type="submit" disabled={!detail.active || !changed || saving || busy} aria-busy={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
             </div>
@@ -3076,6 +3250,25 @@ function AdministratorDetails({ admin, token, onBack, onOpenSchool, onSessionExp
         </section>
       </div>
     </article>
+    {confirmReset && detail.active && <ManagementConfirmDialog
+      titleId="management-admin-reset-title"
+      eyebrow="ACCOUNT SECURITY"
+      title="Reset administrator password?"
+      description={`A new temporary password will be generated for ${administratorFullName(detail)}. Their current password and active sessions will be invalidated, and they must choose a new password at next sign-in.`}
+      details={[
+        { label: 'Administrator', value: administratorFullName(detail) },
+        { label: 'Username', value: detail.username },
+        { label: 'Role', value: administratorRoleLabel[detail.role] },
+      ]}
+      confirmLabel={busy ? 'Resetting…' : 'Reset password'}
+      cancelLabel="Cancel"
+      tone="primary"
+      busy={busy}
+      mascot="guide"
+      bubble="One step at a time!"
+      onCancel={() => { if (!busy) setConfirmReset(false) }}
+      onConfirm={() => void handleReset()}
+    />}
     {statusAction && <div className="management-modal-backdrop management-student-status-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target && !busy) setStatusAction(null) }}><section className="management-student-status-dialog" role="dialog" aria-modal="true" aria-labelledby="management-admin-status-title" aria-describedby="management-admin-status-description"><aside className="management-student-status-guide" aria-label="ClassBridge mascot"><p className="management-eyebrow">CLASSBRIDGE GUIDE</p><div className="management-student-status-mascot"><img className="management-pose-rest" src="/images/beaver-guide-cutout.png" alt="" /><img className="management-pose-hover" src="/images/beaver-guide-wave.png" alt="" aria-hidden="true" /></div><span className="management-student-status-bubble">One step at a time!</span></aside><div className="management-student-status-copy"><button className="management-modal-close management-student-status-close" type="button" onClick={() => setStatusAction(null)} disabled={busy} aria-label="Close confirmation">×</button><p className="management-eyebrow">ADMINISTRATOR RECORD</p><h2 id="management-admin-status-title">{statusAction === 'archive' ? 'Archive this administrator?' : 'Restore this administrator?'}</h2><p id="management-admin-status-description">{statusAction === 'archive' ? `${administratorFullName(detail)} will move to Archived and their sign-in access will be disabled. The administrator account and school assignment are not permanently deleted and can be restored later.` : `${administratorFullName(detail)} will return to Active and be able to sign in again.`}</p><footer className="management-student-status-actions"><button className="management-secondary-button" type="button" onClick={() => setStatusAction(null)} disabled={busy} autoFocus>{statusAction === 'archive' ? 'Keep active' : 'Not now'}</button><button className={statusAction === 'archive' ? 'management-danger-button' : 'management-primary-button'} type="button" onClick={() => void updateStatus()} disabled={busy}>{busy ? 'Working…' : statusAction === 'archive' ? 'Archive administrator' : 'Restore administrator'}</button></footer></div></section></div>}
   </section>
 }

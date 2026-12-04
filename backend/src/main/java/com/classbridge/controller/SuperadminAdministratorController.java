@@ -44,9 +44,10 @@ public class SuperadminAdministratorController {
             @RequestParam(required = false) UserRole role,
             @RequestParam(required = false) SchoolLevel educationLevel,
             @RequestParam(required = false) Long schoolId,
+            @RequestParam(required = false) Boolean active,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ResponseEntity.ok(schoolAdministratorService.getAdministrators(query, role, educationLevel, schoolId, page, size));
+        return ResponseEntity.ok(schoolAdministratorService.getAdministrators(query, role, educationLevel, schoolId, active, page, size));
     }
 
     @GetMapping("/{userAccountId:\\d+}")

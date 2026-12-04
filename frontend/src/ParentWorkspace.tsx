@@ -4,12 +4,13 @@ import { fetchCached } from './apiClient'
 import CampusMemberWorkspace from './CampusMemberWorkspace'
 import StudentWorkspace, { type ParentChild } from './StudentWorkspace'
 import SchoolSuppliesPattern from './SchoolSuppliesPattern'
+import { SessionExpiredDialog, SignOutConfirmDialog } from './SessionDialogs'
 import WorkspaceTransition from './WorkspaceTransition'
 import './ParentWorkspace.css'
 
 type Profile = { userAccountId: number; username: string; role: 'PARENT'; firstName: string | null; lastName: string | null; email?: string | null; emailVerified?: boolean; phoneNumber?: string | null }
 type Appearance = { avatarType: 'INITIALS' | 'ANIMAL' | 'PHOTO'; animal: string | null; imageDataUrl: string | null }
-type Props = { theme: ThemeMode; token: string; profile: Profile; onToggleTheme: () => void; onSignOut: () => void; onSessionExpired: () => void }
+type Props = { theme: ThemeMode; token: string; profile: Profile; onToggleTheme: () => void; onSignOut: () => void; onSessionExpired: (message?: string) => void }
 type ParentRoute = { view: 'home' | 'profile' | 'child'; childId?: number }
 
 function readRoute(): ParentRoute {
@@ -56,11 +57,13 @@ export default function ParentWorkspace({ theme, token, profile, onToggleTheme, 
   const [error, setError] = useState('')
   const [profileOpen, setProfileOpen] = useState(false)
   const [confirmSignOut, setConfirmSignOut] = useState(false)
+  const [sessionExpired, setSessionExpired] = useState(false)
   const [confirmParentReturn, setConfirmParentReturn] = useState(false)
   const [transitioning, setTransitioning] = useState(false)
   const transitionTimer = useRef<number | null>(null)
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const routeRef = useRef(route)
+  const handleSessionExpired = useCallback(() => setSessionExpired(true), [])
   useEffect(() => { routeRef.current = route }, [route])
   const fullName = useMemo(() => [accountProfile.firstName, accountProfile.lastName].filter(Boolean).join(' ') || accountProfile.username, [accountProfile.firstName, accountProfile.lastName, accountProfile.username])
   const greeting = profile.firstName || 'there'
@@ -116,12 +119,12 @@ export default function ParentWorkspace({ theme, token, profile, onToggleTheme, 
       })
       .catch((loadError: unknown) => {
         if (!active) return
-        if (loadError && typeof loadError === 'object' && 'status' in loadError && loadError.status === 401) { onSessionExpired(); return }
+        if (loadError && typeof loadError === 'object' && 'status' in loadError && loadError.status === 401) { handleSessionExpired(); return }
         setError(loadError instanceof Error ? loadError.message : 'This information could not be loaded. Please try again.')
       })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [token, route.view, route.childId, childrenLoaded, children, onSessionExpired])
+  }, [token, route.view, route.childId, childrenLoaded, children, handleSessionExpired])
 
   useEffect(() => {
     let active = true
@@ -129,10 +132,10 @@ export default function ParentWorkspace({ theme, token, profile, onToggleTheme, 
       .then((savedAppearance) => { if (active) { setAppearance(savedAppearance); setAppearanceLoaded(true) } })
       .catch((appearanceError: unknown) => {
         if (!active) return
-        if (appearanceError && typeof appearanceError === 'object' && 'status' in appearanceError && appearanceError.status === 401) onSessionExpired()
+        if (appearanceError && typeof appearanceError === 'object' && 'status' in appearanceError && appearanceError.status === 401) handleSessionExpired()
       })
     return () => { active = false }
-  }, [token, onSessionExpired])
+  }, [token, handleSessionExpired])
 
   function navigate(next: ParentRoute) {
     const hash = next.view === 'profile' ? '#campus/parent/profile'
@@ -186,7 +189,7 @@ export default function ParentWorkspace({ theme, token, profile, onToggleTheme, 
       <div className="parent-top-actions"><button className="parent-theme-button" onClick={onToggleTheme} type="button" aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>{theme === 'dark' ? <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.5 1.5m11.2 11.2 1.5 1.5M2 12h2m16 0h2M4.9 19.1l1.5-1.5M17.6 6.4l1.5-1.5"/></svg> : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.1A8.2 8.2 0 0 1 8.9 3.8 8.5 8.5 0 1 0 20.2 15.1Z"/></svg>}<span>{theme === 'dark' ? 'Light' : 'Dark'}</span></button><div className="parent-profile-menu" ref={profileMenuRef}><button className="parent-account-button" onClick={() => setProfileOpen((open) => !open)} type="button" aria-expanded={profileOpen} aria-haspopup="menu">{renderAvatar()}<span>{fullName}</span><b>⌄</b></button>{profileOpen && <div className="parent-profile-dropdown" role="menu"><div className="parent-dropdown-person">{renderAvatar()}<strong>{fullName}</strong><small>{accountProfile.email || accountProfile.username}</small><small>Parent account</small></div><button role="menuitem" onClick={() => navigate({ view: 'profile' })} type="button">My profile <span>Account settings</span></button><button className="parent-dropdown-signout" role="menuitem" onClick={() => { setProfileOpen(false); setConfirmSignOut(true) }} type="button">Sign out</button></div>}</div></div>
     </header>
 
-    {route.view === 'profile' ? <div className="parent-content parent-profile-content"><CampusMemberWorkspace embedded theme={theme} token={token} profile={accountProfile} onToggleTheme={onToggleTheme} onSignOut={onSignOut} onSessionExpired={onSessionExpired} onAppearanceChange={setAppearance} onProfileChange={(updates) => setAccountProfile((current) => ({ ...current, ...updates }))} initialAppearance={appearanceLoaded ? appearance : undefined} onReturnHome={() => navigate({ view: 'home' })} /></div> : <div className="parent-content">
+    {route.view === 'profile' ? <div className="parent-content parent-profile-content"><CampusMemberWorkspace embedded theme={theme} token={token} profile={accountProfile} onToggleTheme={onToggleTheme} onSignOut={onSignOut} onSessionExpired={handleSessionExpired} onAppearanceChange={setAppearance} onProfileChange={(updates) => setAccountProfile((current) => ({ ...current, ...updates }))} initialAppearance={appearanceLoaded ? appearance : undefined} onReturnHome={() => navigate({ view: 'home' })} /></div> : <div className="parent-content">
       <section className="parent-welcome"><div className="parent-welcome-art"><img src="/images/beaver-guide-cutout.png" alt="ClassBridge beaver mascot" /></div><div><p className="parent-kicker">YOUR FAMILY’S SCHOOL CONNECTION</p><h1>Welcome, {greeting}.</h1><p>Choose a child to open their school space and stay up to date.</p></div><SchoolSuppliesPattern className="parent-welcome-supplies" /></section>
       <section className="parent-children-section"><div className="parent-section-heading"><div><p className="parent-kicker">YOUR FAMILY</p><h2>Your children</h2><p>Each child opens their own school view.</p></div><span className="parent-children-count">{children.length} {children.length === 1 ? 'child' : 'children'}</span></div>
         {error && <p className="parent-load-error" role="alert">{error}</p>}
@@ -200,6 +203,17 @@ export default function ParentWorkspace({ theme, token, profile, onToggleTheme, 
 
     <footer className="parent-footer"><strong>ClassBridge</strong><span>•</span><span>A more connected school community</span></footer>
     {transitioning && <WorkspaceTransition tone="parent" dark={theme === 'dark'} />}
-    {confirmSignOut && <div className="parent-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmSignOut(false) }} role="presentation"><section className="parent-signout-modal" role="dialog" aria-modal="true" aria-labelledby="parent-signout-title"><img src="/images/beaver-signout-cutout.png" alt="ClassBridge beaver looks unsure about leaving"/><p className="parent-kicker">BEFORE YOU HEAD OUT</p><h2 id="parent-signout-title">Ready to leave, {greeting}?</h2><p>You can come back to your family space whenever you’re ready.</p><div><button onClick={() => setConfirmSignOut(false)} type="button">Stay here</button><button onClick={onSignOut} type="button">Sign out</button></div></section></div>}
+    {confirmSignOut && <SignOutConfirmDialog
+      titleId="parent-signout-title"
+      name={greeting}
+      description="You can come back to your family space whenever you’re ready."
+      onCancel={() => setConfirmSignOut(false)}
+      onConfirm={() => { setConfirmSignOut(false); onSignOut() }}
+    />}
+    {sessionExpired && <SessionExpiredDialog
+      titleId="parent-session-expired-title"
+      description="Your session ended automatically for security. Sign in again to continue to your family workspace."
+      onConfirm={() => onSessionExpired('Your session expired. Please sign in again to continue.')}
+    />}
   </main>
 }
