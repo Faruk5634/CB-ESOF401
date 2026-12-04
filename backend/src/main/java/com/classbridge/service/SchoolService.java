@@ -1,7 +1,6 @@
 package com.classbridge.service;
 
 import com.classbridge.domain.School;
-import com.classbridge.domain.UserAccount;
 import com.classbridge.domain.UserRole;
 import com.classbridge.repository.AnnouncementRepository;
 import com.classbridge.repository.ClassroomRepository;
@@ -10,7 +9,6 @@ import com.classbridge.repository.ParentSchoolRegistrationRepository;
 import com.classbridge.repository.SchoolMembershipRepository;
 import com.classbridge.repository.StudentProfileRepository;
 import com.classbridge.repository.TeachingAssignmentRepository;
-import com.classbridge.repository.UserAccountRepository;
 import com.classbridge.dto.SchoolRequest;
 import com.classbridge.dto.SchoolResponse;
 import com.classbridge.mapper.SchoolMapper;
@@ -18,12 +16,16 @@ import com.classbridge.repository.SchoolRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
 public class SchoolService {
+
+    private static final Set<UserRole> ADMINISTRATOR_ROLES = EnumSet.of(UserRole.SCHOOL_ADMIN, UserRole.SCHOOL_VICE_ADMIN);
 
     private final SchoolRepository schoolRepository;
     private final SchoolMapper schoolMapper;
@@ -34,7 +36,6 @@ public class SchoolService {
     private final ParentSchoolRegistrationRepository parentRegistrationRepository;
     private final AnnouncementRepository announcementRepository;
     private final MessageConversationRepository conversationRepository;
-    private final UserAccountRepository userAccountRepository;
 
     public SchoolService(SchoolRepository schoolRepository, SchoolMapper schoolMapper,
                          SchoolMembershipRepository membershipRepository,
@@ -43,8 +44,7 @@ public class SchoolService {
                          TeachingAssignmentRepository teachingAssignmentRepository,
                          ParentSchoolRegistrationRepository parentRegistrationRepository,
                          AnnouncementRepository announcementRepository,
-                         MessageConversationRepository conversationRepository,
-                         UserAccountRepository userAccountRepository) {
+                         MessageConversationRepository conversationRepository) {
         this.schoolRepository = schoolRepository;
         this.schoolMapper = schoolMapper;
         this.membershipRepository = membershipRepository;
@@ -54,7 +54,6 @@ public class SchoolService {
         this.parentRegistrationRepository = parentRegistrationRepository;
         this.announcementRepository = announcementRepository;
         this.conversationRepository = conversationRepository;
-        this.userAccountRepository = userAccountRepository;
     }
 
     @Transactional
@@ -96,6 +95,15 @@ public class SchoolService {
                 });
     }
 
+    /**
+     * Archives a school without touching any user account.
+     *
+     * <p>User accounts and personal profiles (teacher, student, parent, administrator) are global identities and stay
+     * active. Only the links between those users and this school are ended:
+     * administrator memberships are removed (same effect as the existing "remove from school" action), while teacher
+     * memberships, student enrollments, parent registrations and teaching assignments are made inactive for this school
+     * only. Classrooms, announcements and conversations are kept as history and are only hidden.
+     */
     @Transactional
     public Optional<SchoolResponse> archiveSchool(Long id) {
         return schoolRepository.findById(id)
@@ -103,18 +111,18 @@ public class SchoolService {
                     if (!school.isActive()) return schoolMapper.toResponse(school);
                     school.setActive(false);
                     membershipRepository.findAllBySchoolId(id).forEach(membership -> {
-                        if (membership.isActive()) {
+                        if (ADMINISTRATOR_ROLES.contains(membership.getUserAccount().getRole())) {
+                            membershipRepository.delete(membership);
+                        } else if (membership.isActive()) {
                             membership.setActive(false);
                             membership.setArchivedBySchool(true);
                         }
-                        deactivateForSchool(membership.getUserAccount());
                     });
                     studentRepository.findAllBySchoolId(id).forEach(student -> {
                         if (student.isActive()) {
                             student.setActive(false);
                             student.setArchivedBySchool(true);
                         }
-                        if (student.getUserAccount() != null) deactivateForSchool(student.getUserAccount());
                     });
                     classroomRepository.findAllBySchoolId(id).forEach(classroom -> {
                         if (classroom.isActive()) {
@@ -128,8 +136,7 @@ public class SchoolService {
                             assignment.setArchivedBySchool(true);
                         }
                     });
-                    var registrations = parentRegistrationRepository.findAllBySchoolId(id);
-                    registrations.forEach(registration -> {
+                    parentRegistrationRepository.findAllBySchoolId(id).forEach(registration -> {
                         if (registration.isActive()) {
                             registration.setActive(false);
                             registration.setArchivedBySchool(true);
@@ -151,6 +158,14 @@ public class SchoolService {
                 });
     }
 
+    /**
+     * Restores a school and the content that belongs to it (classrooms, announcements, conversations).
+     *
+     * <p>User links are intentionally NOT re-created: teacher memberships, student enrollments, parent registrations and
+     * teaching assignments stay inactive, and administrators stay unassigned. They are re-linked through the existing
+     * assignment / restore flows. Only the "archived by school" marker is cleared so those records become ordinary
+     * archived records that the school's administrators can restore individually.
+     */
     @Transactional
     public Optional<SchoolResponse> restoreSchool(Long id) {
         return schoolRepository.findById(id)
@@ -158,35 +173,21 @@ public class SchoolService {
                     if (school.isActive()) return schoolMapper.toResponse(school);
                     school.setActive(true);
                     membershipRepository.findAllBySchoolId(id).forEach(membership -> {
-                        if (membership.isArchivedBySchool()) {
-                            membership.setActive(true);
-                            membership.setArchivedBySchool(false);
-                        }
-                        restoreForSchool(membership.getUserAccount());
+                        if (membership.isArchivedBySchool()) membership.setArchivedBySchool(false);
                     });
                     studentRepository.findAllBySchoolId(id).forEach(student -> {
-                        if (student.isArchivedBySchool()) {
-                            student.setActive(true);
-                            student.setArchivedBySchool(false);
-                        }
-                        if (student.getUserAccount() != null) restoreForSchool(student.getUserAccount());
+                        if (student.isArchivedBySchool()) student.setArchivedBySchool(false);
+                    });
+                    teachingAssignmentRepository.findAllByClassroomSchoolId(id).forEach(assignment -> {
+                        if (assignment.isArchivedBySchool()) assignment.setArchivedBySchool(false);
+                    });
+                    parentRegistrationRepository.findAllBySchoolId(id).forEach(registration -> {
+                        if (registration.isArchivedBySchool()) registration.setArchivedBySchool(false);
                     });
                     classroomRepository.findAllBySchoolId(id).forEach(classroom -> {
                         if (classroom.isArchivedBySchool()) {
                             classroom.setActive(true);
                             classroom.setArchivedBySchool(false);
-                        }
-                    });
-                    teachingAssignmentRepository.findAllByClassroomSchoolId(id).forEach(assignment -> {
-                        if (assignment.isArchivedBySchool()) {
-                            assignment.setActive(true);
-                            assignment.setArchivedBySchool(false);
-                        }
-                    });
-                    parentRegistrationRepository.findAllBySchoolId(id).forEach(registration -> {
-                        if (registration.isArchivedBySchool()) {
-                            registration.setActive(true);
-                            registration.setArchivedBySchool(false);
                         }
                     });
                     announcementRepository.findAllBySchoolId(id).forEach(announcement -> {
@@ -203,21 +204,5 @@ public class SchoolService {
                     });
                     return schoolMapper.toResponse(schoolRepository.save(school));
                 });
-    }
-
-    private void deactivateForSchool(UserAccount account) {
-        if (account == null || account.getRole() == UserRole.SUPERADMIN || !account.isActive()) return;
-        account.setActive(false);
-        account.setArchivedBySchool(true);
-        account.setCredentialVersion(account.getCredentialVersion() + 1);
-        userAccountRepository.save(account);
-    }
-
-    private void restoreForSchool(UserAccount account) {
-        if (account == null || !account.isArchivedBySchool()) return;
-        account.setActive(true);
-        account.setArchivedBySchool(false);
-        account.setCredentialVersion(account.getCredentialVersion() + 1);
-        userAccountRepository.save(account);
     }
 }

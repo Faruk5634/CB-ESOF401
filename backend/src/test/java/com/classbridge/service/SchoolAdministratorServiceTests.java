@@ -192,13 +192,17 @@ class SchoolAdministratorServiceTests {
         School school = school(10L, "Atatürk High School", SchoolLevel.HIGH_SCHOOL);
         SchoolService schoolService = new SchoolService(schoolRepository, new com.classbridge.mapper.SchoolMapper(),
                 schoolMembershipRepository, studentProfileRepository, classroomRepository, teachingAssignmentRepository,
-                parentSchoolRegistrationRepository, announcementRepository, messageConversationRepository, userAccountRepository);
+                parentSchoolRegistrationRepository, announcementRepository, messageConversationRepository);
 
         UserAccount administratorAccount = account(70L, "school.admin", UserRole.SCHOOL_ADMIN, true);
         SchoolMembership membership = new SchoolMembership();
         membership.setSchool(school);
         membership.setUserAccount(administratorAccount);
-        when(schoolMembershipRepository.findAllBySchoolId(10L)).thenReturn(java.util.List.of(membership));
+        UserAccount teacherAccount = account(74L, "school.teacher", UserRole.TEACHER, true);
+        SchoolMembership teacherMembership = new SchoolMembership();
+        teacherMembership.setSchool(school);
+        teacherMembership.setUserAccount(teacherAccount);
+        when(schoolMembershipRepository.findAllBySchoolId(10L)).thenReturn(java.util.List.of(membership, teacherMembership));
 
         UserAccount studentAccount = account(71L, "student.login", UserRole.STUDENT, true);
         ParentProfile sharedParent = new ParentProfile();
@@ -243,11 +247,20 @@ class SchoolAdministratorServiceTests {
         when(userAccountRepository.save(any(UserAccount.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         assertEquals(false, schoolService.archiveSchool(10L).orElseThrow().isActive());
-        assertEquals(false, administratorAccount.isActive());
-        assertEquals(false, student.isActive());
-        assertEquals(false, studentAccount.isActive());
+        // Accounts are global identities: archiving a school must never disable or lock any of them.
+        assertEquals(true, administratorAccount.isActive());
+        assertEquals(true, teacherAccount.isActive());
+        assertEquals(true, studentAccount.isActive());
         assertEquals(true, sharedParent.getUserAccount().isActive());
         assertEquals(true, schoolOnlyParent.getUserAccount().isActive());
+        assertEquals(0L, administratorAccount.getCredentialVersion());
+        assertEquals(0L, studentAccount.getCredentialVersion());
+        verify(userAccountRepository, never()).save(any(UserAccount.class));
+        // Only this school's links are ended: administrators are unassigned, other memberships go inactive.
+        verify(schoolMembershipRepository).delete(membership);
+        verify(schoolMembershipRepository, never()).delete(teacherMembership);
+        assertEquals(false, teacherMembership.isActive());
+        assertEquals(false, student.isActive());
         assertEquals(false, alreadyArchivedStudent.isArchivedBySchool());
         assertEquals(false, classroom.isActive());
         assertEquals(false, teachingAssignment.isActive());
@@ -261,15 +274,16 @@ class SchoolAdministratorServiceTests {
         assertThrows(IllegalStateException.class, () -> service.assignAdministrator(10L, assignWhileArchived));
 
         assertEquals(true, schoolService.restoreSchool(10L).orElseThrow().isActive());
-        assertEquals(true, administratorAccount.isActive());
-        assertEquals(true, student.isActive());
+        // Restoring brings back school content but never silently re-links users.
+        assertEquals(true, teacherAccount.isActive());
+        assertEquals(false, teacherMembership.isActive());
+        assertEquals(false, teacherMembership.isArchivedBySchool());
+        assertEquals(false, student.isActive());
         assertEquals(true, studentAccount.isActive());
-        assertEquals(true, sharedParent.getUserAccount().isActive());
-        assertEquals(true, schoolOnlyParent.getUserAccount().isActive());
         assertEquals(false, alreadyArchivedStudent.isActive());
+        assertEquals(false, teachingAssignment.isActive());
+        assertEquals(false, registration.isActive());
         assertEquals(true, classroom.isActive());
-        assertEquals(true, teachingAssignment.isActive());
-        assertEquals(true, registration.isActive());
         assertEquals(true, announcement.isActive());
         assertEquals(true, conversation.isActive());
     }
@@ -350,6 +364,36 @@ class SchoolAdministratorServiceTests {
         when(schoolMembershipRepository.existsBySchoolIdAndUserAccountRoleAndUserAccountIdNot(10L, UserRole.SCHOOL_ADMIN, 25L)).thenReturn(false);
         var promoted = service.updateAdministrator(25L, promoteConflict);
         assertEquals(UserRole.SCHOOL_ADMIN, promoted.getRole());
+    }
+
+    @Test
+    void filtersAdministratorsByAccountActiveStatusAlongsideOtherFilters() {
+        var activeRow = new SchoolAdministratorSummaryResponse(
+                25L, "200000000025", "Ayşe", "Yılmaz", "ayse.admin",
+                UserRole.SCHOOL_ADMIN, true, 10L, "Atatürk High School", SchoolLevel.HIGH_SCHOOL);
+        var inactiveRow = new SchoolAdministratorSummaryResponse(
+                26L, "210000000026", "Mert", "Demir", "mert.vice",
+                UserRole.SCHOOL_VICE_ADMIN, false, null, null, null);
+        when(staffProfileRepository.findSchoolAdministrators(any(), any(Boolean.class), any(Boolean.class),
+                any(Boolean.class), any(), any(Boolean.class), any(), any(), any()))
+                .thenAnswer(invocation -> {
+                    boolean anyActive = invocation.getArgument(1);
+                    boolean active = invocation.getArgument(2);
+                    var items = anyActive ? java.util.List.of(activeRow, inactiveRow)
+                            : active ? java.util.List.of(activeRow) : java.util.List.of(inactiveRow);
+                    return new org.springframework.data.domain.PageImpl<>(items);
+                });
+
+        var all = service.getAdministrators("", null, null, null, null, 0, 10);
+        assertEquals(2, all.getTotalElements());
+
+        var onlyActive = service.getAdministrators("ayse", UserRole.SCHOOL_ADMIN, SchoolLevel.HIGH_SCHOOL, 10L, true, 0, 10);
+        assertEquals(1, onlyActive.getTotalElements());
+        assertEquals(true, onlyActive.getContent().get(0).isActive());
+
+        var onlyInactive = service.getAdministrators("", null, null, null, false, 0, 10);
+        assertEquals(1, onlyInactive.getTotalElements());
+        assertEquals(false, onlyInactive.getContent().get(0).isActive());
     }
 
     private static School school(Long id, String name, SchoolLevel level) {

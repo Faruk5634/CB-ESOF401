@@ -75,7 +75,7 @@ public class TeacherService {
             savedAccount = userAccountRepository.findByMemberIdentityPublicId(request.getPublicId().trim())
                     .filter(account -> account.getRole() == UserRole.TEACHER)
                     .orElseThrow(() -> new ResourceNotFoundException("Teacher ID was not found."));
-            if (savedAccount.isActive() || schoolMembershipRepository.findByUserAccountId(savedAccount.getId()).isPresent()) {
+            if (schoolMembershipRepository.findByUserAccountId(savedAccount.getId()).isPresent()) {
                 throw new IllegalStateException("This teacher is still active at another school. The previous school must archive the teacher before transfer.");
             }
             if (StringUtils.hasText(request.getUsername()) && !request.getUsername().trim().equals(savedAccount.getUsername())) {
@@ -198,7 +198,7 @@ public class TeacherService {
         UserAccount account = userAccountRepository.findByMemberIdentityPublicId(publicId.trim())
                 .filter(value -> value.getRole() == UserRole.TEACHER)
                 .orElseThrow(() -> new ResourceNotFoundException("Teacher ID was not found."));
-        if (account.isActive() || schoolMembershipRepository.findByUserAccountId(account.getId()).isPresent()) {
+        if (schoolMembershipRepository.findByUserAccountId(account.getId()).isPresent()) {
             throw new IllegalStateException("This teacher is still active at another school. The previous school must archive the teacher before transfer.");
         }
         StaffProfile profile = staffProfileRepository.findByUserAccountId(account.getId())
@@ -263,15 +263,22 @@ public class TeacherService {
         School school = getActorSchool(actorAccountId);
         StaffProfile profile = findTeacherInSchool(school.getId(), teacherAccountId);
         UserAccount account = profile.getUserAccount();
-        if (!account.isActive()) {
+        SchoolMembership schoolMembership = schoolMembershipRepository.findBySchoolIdAndUserAccountId(school.getId(), teacherAccountId)
+                .orElseThrow(() -> new ResourceNotFoundException("Teacher not found with id: " + teacherAccountId));
+        // A teacher is archived when the account is disabled, or when the school link alone was ended (for example by a
+        // school archive, which keeps the account active). Restoring re-links the teacher to this school only.
+        if (!account.isActive() || !schoolMembership.isActive()) {
             if (schoolMembershipRepository.findByUserAccountId(account.getId()).isPresent()) {
                 throw new IllegalStateException("This teacher is already active at another school.");
             }
-            schoolMembershipRepository.findBySchoolIdAndUserAccountId(school.getId(), teacherAccountId)
-                    .ifPresent(membership -> { membership.setActive(true); membership.setArchivedBySchool(false); schoolMembershipRepository.save(membership); });
-            account.setActive(true);
-            account.setCredentialVersion(account.getCredentialVersion() + 1);
-            userAccountRepository.saveAndFlush(account);
+            schoolMembership.setActive(true);
+            schoolMembership.setArchivedBySchool(false);
+            schoolMembershipRepository.save(schoolMembership);
+            if (!account.isActive()) {
+                account.setActive(true);
+                account.setCredentialVersion(account.getCredentialVersion() + 1);
+                userAccountRepository.saveAndFlush(account);
+            }
         }
         List<TeacherHomeroomClassroomResponse> homerooms = classroomRepository
                 .findHomeroomClassrooms(school.getId(), teacherAccountId).stream()
@@ -338,7 +345,7 @@ public class TeacherService {
         response.setEmail(account.getEmail());
         response.setEmailVerified(account.isEmailVerified());
         response.setPhoneNumber(account.getPhoneNumber());
-        response.setActive(account.isActive());
+        response.setActive(account.isActive() && membership.isActive());
         response.setMustChangePassword(account.isMustChangePassword());
         response.setHomeroomClassrooms(homerooms);
         response.setCreatedAt(profile.getCreatedAt());

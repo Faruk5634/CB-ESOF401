@@ -20,7 +20,7 @@ The platform carries forward the existing project's main capabilities: school an
 
 - Manages schools across the platform.
 - Creates school administrator and vice-administrator accounts and assigns them to a school.
-- Can archive and restore a school. Archiving deactivates that school's classrooms, teaching assignments, student profiles, parent-school registrations, announcements, conversations, and school-linked accounts in one reversible operation. Parent accounts are platform-wide identities and remain active; without an active linked child, they have no school data access. Restoring a school reactivates only records that the school archive operation itself deactivated.
+- Can archive and restore a school. Archiving makes the school unavailable and deactivates its classrooms, teaching assignments, student enrollments, parent-school registrations, announcements, and conversations. It does not deactivate or delete login accounts or global identity/profile records. School administrator and vice-administrator memberships are removed; teacher memberships, student enrollments, parent registrations, and teaching assignments remain as inactive school-specific relationships. Parent accounts are platform-wide identities and remain active. Restoring a school reactivates the school, classrooms, announcements, and conversations that the school archive operation deactivated; it does not recreate administrator memberships or reactivate teacher memberships, student enrollments, parent registrations, or teaching assignments. Those relationships must be established or restored through their normal school workflows.
 - Communicates with school administrators about platform or system issues.
 
 ### 3.2 School administrator and vice-administrator
@@ -47,13 +47,13 @@ The platform carries forward the existing project's main capabilities: school an
 - Primary- and middle-school students do not sign in; their parent accesses the student's information through the parent's account.
 - Can view announcements and start or reply to conversations with teachers, school administrators, and vice-administrators in their own school.
 - Cannot message other students or parents.
-- When a high-school student leaves a school, their student login account is deactivated.
+- When an administrator archives an individual high-school student's enrollment, the linked student login account is deactivated. Archiving an entire school is different: it ends the school's relationships but leaves user accounts active.
 
 ### 3.5 Parent
 
 - Signs in with one parent account and can access active linked children across one or more schools. Selecting a child establishes that child's school context for announcements and messages.
 - Parent accounts have no direct school membership; access to a school is derived exclusively through linked student profiles.
-- When enrolling a student, school staff can select a parent in that school's directory, enter the username of an existing parent account from another school, or create a new parent account. The server verifies the account is active and has the `PARENT` role, then links its existing profile without creating duplicate credentials. A separate parent-school directory registration is recorded for each school.
+- When enrolling a student, school staff can select a parent already registered in that school's directory, look up and register an existing parent account by its immutable ClassBridge ID, or create a new parent account. The server verifies the account is active and has the `PARENT` role, then links its existing profile without creating duplicate credentials. A separate parent-school directory registration is recorded for each school.
 - Newly created parent accounts receive a securely generated initial password under the one-time credential policy.
 - A student may be linked to at most one parent account in the first version. Parent linking is required for primary- and middle-school students, and optional for high-school students (configured only upon parent request).
 - Can select a child to enter that child's view, return to the parent's own profile, or switch to another linked child without signing out.
