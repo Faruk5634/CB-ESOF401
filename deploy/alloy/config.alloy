@@ -1,0 +1,64 @@
+// ESOF401 step d – Grafana Alloy configuration (grafana/alloy:v1.22.0)
+// Reads the backend container's logs from Docker, parses the JSON line,
+// adds the "level" label and sends everything to Loki.
+
+// 1. Find containers through the Docker socket.
+//    The filter is applied by Docker itself: only containers that have BOTH
+//    Compose labels are returned (our backend, also after it is recreated).
+//    Note: this filter only limits what is collected. It is NOT a security
+//    boundary – the socket itself gives access to the whole Docker API.
+discovery.docker "backend" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "label"
+    values = [
+      "com.docker.compose.project=cb-esof401",
+      "com.docker.compose.service=backend",
+    ]
+  }
+}
+
+// 2. Copy the Compose service name into a normal label "service".
+//    Labels that start with "__" are internal and are not sent to Loki.
+discovery.relabel "backend" {
+  targets = discovery.docker.backend.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+// 3. Read the container logs through the Docker API (stdout and stderr).
+//    Read positions are saved under --storage.path (alloy-data volume),
+//    so after an Alloy restart it continues where it stopped.
+loki.source.docker "backend" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.backend.output
+  labels     = { job = "classbridge" }
+  forward_to = [loki.process.backend.receiver]
+}
+
+// 4. Parse the JSON log line and turn "level" into a Loki label.
+//    The log line itself is not changed: message, @timestamp, student_id
+//    and all other fields stay in the stored line.
+//    A line that is not JSON is not dropped; it is sent without a level label.
+loki.process "backend" {
+  stage.json {
+    expressions = { level = "" }   // read the JSON field "level"
+  }
+
+  stage.labels {
+    values = { level = "" }        // INFO, WARN or ERROR -> label level
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+// 5. Send the log lines to Loki inside the Compose network.
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

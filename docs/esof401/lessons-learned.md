@@ -113,3 +113,64 @@ The running backend exposes `http_server_requests_seconds_count` and `http_serve
 - Stopping only the backend made the target DOWN and BackendDown went Inactive → Pending → Firing; after starting the backend again the target was UP and the alert Inactive.
 - HighErrorRate was verified only with synthetic promtool tests, not in the live application.
 - All planned Step c evidence screenshots were captured.
+
+## 7. Step d – Loki and Alloy
+
+### The Loki image has no tool for a healthcheck
+
+**Problem:** I wanted a healthcheck on `/ready`, but `docker run --entrypoint sh grafana/loki:3.7.11` failed with `exec: "sh": executable file not found`. Exporting the image file list showed only `/usr/bin/loki` (distroless image), and `loki -help` has no health sub-command.
+
+**Fix:** No healthcheck for Loki (a command that cannot run would only make the container "unhealthy"). Alloy uses `depends_on: condition: service_started`, and readiness is checked manually through the Grafana container: `wget -qO- http://loki:3100/ready`.
+
+### The Alloy image has no curl or wget
+
+**Problem:** `command -v curl wget` found nothing in `grafana/alloy:v1.22.0` (Ubuntu 24.04).
+
+**Fix:** `bash` exists, so the healthcheck uses bash's `/dev/tcp` to send `GET /-/ready`. I tested it inside the image: exit 0 with Alloy running, exit 1 without.
+
+### Non-root Alloy and the Docker socket
+
+**Problem:** The Alloy image runs as `root` by default. Inside a container on Docker Desktop the socket is `root:root` with mode `660`, so a non-root user cannot open it. A test with the non-root `curlimages/curl:8.23.0` container failed with `Could not connect to server`.
+
+**Fix:** Run Alloy as its own user `alloy` and add only group `0` (`group_add`). The same test with `--group-add 0` returned `OK` from `/_ping`.
+
+**Lesson:** Check the socket owner with `stat` before choosing users. `:ro` on the socket does not make the Docker API read-only.
+
+### PowerShell splits `-config.file=…`
+
+**Problem:** `docker run … grafana/loki:3.7.11 -config.file=/etc/loki/loki-config.yml -verify-config` failed with `flag provided but not defined: -config`.
+
+**Cause:** PowerShell treats an unquoted argument starting with `-` and containing a `.` specially and splits it.
+
+**Fix:** Quote the flags: `'-config.file=/etc/loki/loki-config.yml' '-verify-config'` → `config is valid`.
+
+### Choosing image tags
+
+Loki's Docker Hub tag list (sorted by date) shows only `main-…` development builds. I took the version from GitHub `releases/latest` (Loki 3.7.11, Alloy v1.22.0) and then checked that exactly these tags exist on Docker Hub.
+
+### `Get-Credential` gave no usable prompt
+
+**Problem:** For the Grafana datasource reload API I needed the Grafana admin login. `Get-Credential` did not show a usable credential prompt in my PowerShell session.
+
+**Fix:** I opened a new normal PowerShell window, read the password with `Read-Host -AsSecureString` (input is hidden) and built a `PSCredential` object from the username and that secure string. With these credentials the reload API worked.
+
+```powershell
+$u = Read-Host "Grafana user"; $p = Read-Host "Grafana password" -AsSecureString; $c = New-Object System.Management.Automation.PSCredential($u, $p)
+```
+
+**Lesson:** Keep passwords out of commands and history; a hidden prompt plus `PSCredential` works when `Get-Credential` does not.
+
+### The Compose project name is part of the configuration
+
+The Alloy discovery filter matches `com.docker.compose.project=cb-esof401`. This name comes from the folder name. If the project is started from another folder name, Alloy finds no backend. Run it from `CB-ESOF401` or use `docker compose -p cb-esof401`.
+
+### Verified manually by me
+
+- `docker compose up -d loki alloy` started only the two new services; all six services were running and the existing four were not recreated.
+- Loki `/ready` returned `ready` (checked through the Grafana container); all Alloy components were healthy.
+- Docker socket access worked on Windows Docker Desktop for the non-root `alloy` user, and `discovery.docker.backend` found the backend (project `cb-esof401`, service `backend`).
+- The datasource reload API loaded Loki without restarting Grafana; Prometheus stayed the default datasource.
+- After 3 failed logins with fictional credentials, real backend JSON logs appeared in Grafana Explore. `|= "Login failed"` and `level="WARN"` worked, and `student_id` was visible in the original JSON line.
+- Loki label values: `service` → `backend`, `job` → `classbridge`, so no other container was collected.
+- ERROR-level logs were not demonstrated.
+- All Step d evidence screenshots (20–28) were captured.

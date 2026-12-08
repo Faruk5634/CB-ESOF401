@@ -471,3 +471,174 @@ New lines: `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` with placeholders. 
 | Evidence | All planned Step c screenshots captured |
 
 The 7.4 ms figure is a single local measurement with very light traffic on my own computer. It shows that the panel works, not how fast the application is in production.
+
+## Step d – Centralized logging with Loki and Alloy (bonus tool)
+
+### Basic ideas
+
+**Centralized logging.** Every container writes its own log. Without a central system I have to run `docker logs` on each container and search by eye. Centralized logging collects the logs into one place, keeps them after the container is removed, and lets me search and filter them in a web UI (Grafana).
+
+**Metrics vs logs.**
+
+| | Metrics (step c) | Logs (step d) |
+|---|---|---|
+| What | Numbers over time (request count, response time) | Text lines describing single events ("Login failed: unknown username=…") |
+| Answers | *How much? How often? Is it getting worse?* | *What exactly happened, and when?* |
+| Collected | Prometheus pulls `/metrics` | Alloy reads container output and pushes it to Loki |
+| Query language | PromQL | LogQL |
+
+A metric tells me "5 logins failed"; the log tells me which username and at what time.
+
+**Alloy, Loki and Grafana.**
+
+| Tool | Job |
+|---|---|
+| **Alloy** | Collector. Finds the backend container, reads its log lines, parses them, adds labels and sends them to Loki. |
+| **Loki** | Log database. Stores the lines and answers LogQL queries. Has no UI. |
+| **Grafana** | UI. Asks Loki and shows the lines in **Explore**. |
+
+Flow: `backend stdout → Docker → Alloy (via socket) → Loki (loki:3100) → Grafana Explore`.
+
+**Why Alloy and not Promtail.** Promtail was Grafana's older log collector. Grafana Labs deprecated it (long-term support ended in 2026) and replaced it with Grafana Alloy, which can collect logs, metrics and traces with one tool. The plan also requires Alloy.
+
+### Image versions
+
+| Image | Why this tag |
+|---|---|
+| `grafana/loki:3.7.11` | Newest stable GitHub release (`releases/latest`, 27 Nov 2026); tag exists on Docker Hub. |
+| `grafana/alloy:v1.22.0` | Newest stable GitHub release (`releases/latest`, 13 Nov 2026); tag exists on Docker Hub. |
+
+Not `latest` and not `main-…` development tags (Loki's Docker Hub list is full of those).
+
+### `deploy/loki/loki-config.yml`
+
+This is a **local demonstration configuration**, not a production-ready, highly available logging cluster.
+
+- `auth_enabled: false` – no tenant/login check. Acceptable only because Loki's port is **not published**; only Alloy and Grafana inside the Compose network can reach it.
+- `http_listen_port: 3100` – the HTTP API: Alloy pushes to `/loki/api/v1/push`, Grafana queries, `/ready` shows readiness.
+- **Single binary, single instance.** The image runs all Loki parts (receive, store, query) in one process. `instance_addr: 127.0.0.1` and `ring.kvstore.store: inmemory` mean "there is only me" – no Consul/etcd cluster store is needed.
+- `replication_factor: 1` – keep one copy of each log line. In a real cluster Loki writes each line to 3 instances so one can fail. With one instance there is nowhere else to copy to.
+- `path_prefix: /loki` and `chunks_directory` / `rules_directory` under `/loki` – **all** data is inside the `loki-data` named volume, so logs survive container recreation.
+- `filesystem` storage – log data (chunks) is stored as files. No S3/GCS cloud object storage.
+- **TSDB index** (`store: tsdb`, `schema: v13`). Loki stores the log text in compressed *chunks*, and a small *index* that says which chunks belong to which label set. TSDB is the recommended index type, v13 the current schema for Loki 3.x. `period: 24h` (one index file per day) is required for TSDB. `from: 2026-12-01` is the date this schema starts to apply.
+- `analytics.reporting_enabled: false` – no usage statistics are sent to Grafana Labs (no external services).
+- No retention is configured, so logs are kept until the volume is deleted. Fine for a short demo.
+
+### `deploy/alloy/config.alloy`
+
+An Alloy config is a chain of *components*. Each one has a name (e.g. `discovery.docker "backend"`) and passes its output to the next.
+
+1. **`discovery.docker`** – asks the Docker API (`unix:///var/run/docker.sock`) for running containers. The `filter` block is sent to Docker, which returns only containers that have **both** labels `com.docker.compose.project=cb-esof401` and `com.docker.compose.service=backend`. Discovery is repeated every minute (default), so a recreated backend container (new ID) is found automatically.
+2. **`discovery.relabel`** – copies the internal label `__meta_docker_container_label_com_docker_compose_service` (Docker label `com.docker.compose.service`, dots turned into `_`) into a normal label `service="backend"`. Labels starting with `__` are internal and never stored.
+3. **`loki.source.docker`** – reads the logs of the discovered container through the Docker API (the same data as `docker logs`, stdout and stderr). It adds `job="classbridge"`. Its **read positions** are saved under `--storage.path`.
+4. **`loki.process`** – `stage.json` reads the field `level` from the JSON line; `stage.labels` turns it into the label `level`. The log line itself is not changed, so `message`, `@timestamp`, `student_id` etc. stay visible. A non-JSON line (e.g. a startup banner) is **not** dropped; it is sent without a `level` label.
+5. **`loki.write`** – sends the lines to `http://loki:3100/loki/api/v1/push`. If Loki is not ready yet, it retries.
+
+**Compose project and service labels.** Docker Compose puts labels on every container it creates. I checked the running backend: `com.docker.compose.project = cb-esof401` (from the folder name) and `com.docker.compose.service = backend`. These stay the same when the container is recreated, unlike the container ID. So filtering on them only matches *our* backend, not Postgres, Grafana, Prometheus, Loki, Alloy or other projects.
+
+**Keep the project name `cb-esof401`.** The Compose file has no `name:`, so Compose takes the project name from the folder (`CB-ESOF401` → `cb-esof401`). The Alloy filter depends on this exact name. To reproduce the setup, run Compose from a folder named `CB-ESOF401`, or pass the name explicitly: `docker compose -p cb-esof401 up -d`. With a different project name Alloy would find no backend and collect no logs.
+
+**No Docker JSON wrapper stage.** With Docker's `json-file` log driver, log files on disk wrap each line as `{"log":"…","stream":"stdout","time":"…"}`. Alloy does not read those files; it uses the Docker API, which returns the original line. (The backend uses the `local` log driver, which the API also supports.) So the first stage can parse the application's JSON directly. An offline test confirmed this pipeline (see verification).
+
+**Loki stream labels and high cardinality.** Loki groups lines into *streams*; one stream = one unique set of labels, e.g. `{job="classbridge", service="backend", level="WARN"}`. Loki indexes only labels, not the text. Every new label value creates a new stream. Our labels have very few values (`level`: INFO/WARN/ERROR), so there are only a few streams. Usernames, user IDs, request IDs, timestamps or messages would create thousands of tiny streams (*high cardinality*) and make Loki slow and big. Those stay inside the line and are searched with text filters or `| json`.
+
+### Docker socket and security
+
+`/var/run/docker.sock` is the door to the Docker daemon. Alloy needs it to list containers and read their logs.
+
+- **`:ro` is not a read-only API.** `:ro` only stops writing to the socket *file*. Through the socket a program can still call **every** Docker API action: start containers, read other containers' environment variables (secrets), mount the host disk. Access to the socket is close to root access on the Docker host.
+- **The discovery filter is not a security boundary.** It only decides which logs are *collected*. Alloy still technically could call other API endpoints.
+- **What I did to reduce the risk:**
+  - Alloy runs as the image's non-root user `alloy` (UID 473) instead of the default `root`.
+  - On Docker Desktop the socket inside containers is `root:root`, mode `660` (checked with `stat`). `group_add: ["0"]` gives the `alloy` user only the group needed to open the socket. A test with a non-root curl container showed: without the group → refused; with `--group-add 0` → `/_ping` returned `OK` (HTTP 200).
+  - `no-new-privileges:true` – the process cannot gain more rights later (e.g. via setuid programs).
+  - Not `privileged`, no Docker TCP port 2375, no Docker Desktop setting changed.
+  - The Alloy UI is published only on `127.0.0.1:12345`.
+- On a real Linux server the socket group is usually `docker` with a different GID; the `group_add` value would have to match that GID.
+
+### `docker-compose.yml` – new services
+
+**loki**
+
+- `command: ["-config.file=/etc/loki/loki-config.yml"]` – use my config instead of the image's built-in one.
+- Config mounted `:ro`; `loki-data:/loki` – persistent storage. In the image `/loki` belongs to UID 10001 (the user Loki runs as), and Docker copies this owner into the empty named volume, so Loki can write there.
+- **No `ports:`** – only reachable inside the Compose network.
+- **No healthcheck.** The Loki 3.7.11 image is *distroless*: it contains only `/usr/bin/loki`, no shell, `wget` or `curl`, and Loki has no health sub-command. A healthcheck command cannot be run inside it. Readiness is checked manually with `GET http://loki:3100/ready` from the Grafana container (which has `wget`).
+
+**alloy**
+
+- `command: run … --storage.path=/var/lib/alloy/data` – the folder for Alloy's state and Docker read positions; the `alloy-data` volume is mounted there, so positions survive a restart and Alloy resumes reading near where it stopped. This reduces duplicate or missed lines, but it does **not** guarantee exactly-once delivery (e.g. lines read but not yet pushed when Alloy stops may be sent again or lost).
+- `--server.http.listen-addr=0.0.0.0:12345` – Alloy's UI/API listens on all container interfaces (default is only the container's own `127.0.0.1`, which a published port cannot reach). Published only to the host's `127.0.0.1`.
+- `depends_on: loki: condition: service_started` – Alloy starts after Loki. `service_healthy` is not possible because Loki has no healthcheck; `loki.write` retries failed pushes, so Alloy can start before Loki is ready.
+- **Healthcheck.** The Alloy image (Ubuntu 24.04) has no `curl`/`wget`, but has `bash`. Bash can open a TCP connection with `/dev/tcp/HOST/PORT`. The command sends `GET /-/ready` and checks that the first answer line contains ` 200 `. Tested: exit 0 while Alloy runs, exit 1 when it does not.
+- `restart: unless-stopped` on both, as for the other services.
+
+### `deploy/grafana/provisioning/datasources/loki.yml`
+
+- `name: Loki`, `type: loki`, `uid: classbridge-loki` (fixed ID).
+- `url: http://loki:3100`, `access: proxy` – the Grafana server talks to Loki; my browser never needs to reach Loki.
+- `isDefault: false` – Prometheus stays the default; the existing Prometheus datasource and dashboard are unchanged.
+- The provisioning folder is a bind mount, so the new file is already visible inside the running Grafana. It is loaded with the admin API `POST /api/admin/provisioning/datasources/reload` – no restart, and the `grafana-data` volume is not touched.
+
+### Basic LogQL
+
+```logql
+{job="classbridge"}                                  # all ClassBridge logs (stream selector)
+{job="classbridge"} |= "Login failed"                # line contains this text
+{job="classbridge", level="WARN"}                    # label filter: only WARN lines
+{job="classbridge", level="WARN"} | json | student_id="20222022425"   # parse JSON, filter on a field
+```
+
+- `{…}` selects streams by label (fast, uses the index).
+- `|=` keeps lines that contain the text; `!=` removes them.
+- `| json` turns the JSON fields into temporary labels at query time (not stored, so no cardinality problem).
+
+### Step d verification (automated, done with Claude Code)
+
+| Check | Result |
+|---|---|
+| Docker context / engine | `desktop-linux`, engine 29.10.1, linux/amd64 |
+| Backend Compose labels | `com.docker.compose.project=cb-esof401`, `com.docker.compose.service=backend` |
+| Socket in container | `root:root`, mode `srw-rw----` |
+| Socket API (temporary curl container, read-only calls) | Non-root without group: refused. Non-root with `--group-add 0`: `/_ping` → `OK` (200), `/version` → 29.10.1, API 1.57 |
+| `loki -verify-config` | `config is valid`, exit 0 |
+| `alloy validate` | exit 0 |
+| Offline pipeline test (`loki.source.file` → same `loki.process` → `loki.echo`) | JSON WARN/INFO lines got `level` label, full JSON kept; non-JSON line passed through without `level` |
+| Alloy healthcheck command in the image as user `alloy` | exit 0 when running (`HTTP/1.0 200 OK`), exit 1 when not |
+| `docker compose config --quiet` | exit 0 |
+| Existing services | Config hashes of postgres, backend, prometheus, grafana equal the running containers → not recreated |
+| `docker compose --dry-run up -d loki alloy` | Creates only `loki-data`, `alloy-data`, `loki`, `alloy` |
+| Secret scan of new files | No passwords/tokens |
+
+These automated checks validate the **configuration only**. The runtime behaviour was confirmed manually by me (next table).
+
+### Step d verification (manual run, confirmed by me)
+
+| Check | Result |
+|---|---|
+| `docker compose up -d loki alloy` | Started Loki and Alloy; the existing four services were not recreated |
+| `docker compose ps` | All six services running |
+| Loki readiness (`docker compose exec grafana wget -qO- http://loki:3100/ready`) | `ready` |
+| Alloy UI (http://localhost:12345) | All components healthy |
+| Docker socket on Windows Docker Desktop | Worked for the non-root `alloy` user |
+| `discovery.docker.backend` | Discovered the backend container (project `cb-esof401`, service `backend`) |
+| Grafana datasource reload API | Loki datasource loaded **without** restarting Grafana |
+| Default datasource | Prometheus is still the default |
+| Fresh WARN logs | 3 failed logins with fictional credentials |
+| Grafana Explore `{job="classbridge"}` | Real backend JSON logs shown from Loki |
+| `{job="classbridge"} \|= "Login failed"` | Found the failed-login lines |
+| `{job="classbridge", level="WARN"}` | Label filter worked |
+| `student_id` | Visible in the original JSON log line |
+| Loki label values | `service` → `backend`, `job` → `classbridge` (no other containers collected) |
+| Evidence | Screenshots 20–28 captured |
+
+Only INFO and WARN logs were seen. **ERROR-level logs were not demonstrated**; no failure was caused on purpose.
+
+### Step d limitations (still valid)
+
+- The socket is mounted `:ro`, but this does **not** make the Docker API read-only; socket access is close to root on the Docker host.
+- The discovery filter limits what is collected; it is **not** a security boundary.
+- Loki is a single-instance local educational deployment, not a highly available cluster.
+- Loki has no Docker healthcheck (distroless image without shell, `wget` or `curl`); readiness is checked manually through the Grafana container.
+- Alloy's saved positions help it resume reading, but do not guarantee exactly-once delivery.
+- The Alloy filter needs the Compose project name `cb-esof401` (see above).
