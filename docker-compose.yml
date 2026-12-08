@@ -1,0 +1,52 @@
+# ESOF401 – ClassBridge deployment (step b: postgres + backend only)
+# Values come from the .env file next to this file. See .env.example.
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: classbridge
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is not set. Copy .env.example to .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set. Copy .env.example to .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    # No "ports:" here. Only containers in this Compose network can reach the database.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  backend:
+    build: ./backend
+    image: classbridge-backend:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/classbridge
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME is not set. Copy .env.example to .env}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set. Copy .env.example to .env}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set. Copy .env.example to .env}
+      STUDENT_ID: ${STUDENT_ID:?STUDENT_ID is not set. Copy .env.example to .env}
+      BOOTSTRAP_SUPERADMIN_USERNAME: ${BOOTSTRAP_SUPERADMIN_USERNAME:-}
+      BOOTSTRAP_SUPERADMIN_PASSWORD: ${BOOTSTRAP_SUPERADMIN_PASSWORD:-}
+      CLASSBRIDGE_ATTACHMENT_STORAGE_DIR: /data/attachments
+    volumes:
+      - attachments:/data/attachments
+    healthcheck:
+      # curl exists in eclipse-temurin:17.0.21.1_2-jre (checked with "command -v curl").
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+volumes:
+  postgres-data:
+  attachments:
