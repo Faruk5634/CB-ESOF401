@@ -1,4 +1,4 @@
-# ESOF401 – ClassBridge deployment (step b: postgres + backend only)
+# ESOF401 – ClassBridge deployment (step b: postgres + backend, step c: prometheus + grafana)
 # Values come from the .env file next to this file. See .env.example.
 
 services:
@@ -47,6 +47,52 @@ services:
       retries: 5
       start_period: 90s
 
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    # The image's default command already reads /etc/prometheus/prometheus.yml
+    # and stores data in /prometheus.
+    ports:
+      - "127.0.0.1:9090:9090"   # only reachable from this computer
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      # The image has no curl; BusyBox wget exists (/bin/wget).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  grafana:
+    image: grafana/grafana:13.3.2   # grafana/grafana is the Open Source (OSS) edition
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"   # only reachable from this computer
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?GRAFANA_ADMIN_USER is not set. See .env.example}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is not set. See .env.example}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/etc/grafana/dashboards:ro
+    healthcheck:
+      # The image (Alpine) has no curl; wget exists (/usr/bin/wget).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
 volumes:
   postgres-data:
   attachments:
+  prometheus-data:
+  grafana-data:

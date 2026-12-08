@@ -1,0 +1,15 @@
+# ESOF401 – Grafana datasource provisioning (step c)
+# Grafana reads this file at startup and creates the Prometheus datasource.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: classbridge-prometheus   # fixed ID; the dashboard JSON uses the same value
+    type: prometheus
+    access: proxy                 # the Grafana server (not the browser) calls Prometheus
+    url: http://prometheus:9090   # Compose service name + port
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s           # same as the Prometheus scrape interval

@@ -1,0 +1,13 @@
+# ESOF401 – Grafana dashboard provisioning (step c)
+# Grafana loads every dashboard JSON file from the folder below at startup.
+
+apiVersion: 1
+
+providers:
+  - name: classbridge
+    folder: ClassBridge
+    type: file
+    disableDeletion: true     # the dashboard cannot be deleted in the UI
+    allowUiUpdates: false     # the JSON file in Git is the single source of truth
+    options:
+      path: /etc/grafana/dashboards

@@ -1,0 +1,91 @@
+{
+  "uid": "classbridge",
+  "title": "ClassBridge – Ömer Faruk Ölünk (20222022425)",
+  "description": "ESOF401 step c. Application HTTP traffic only: /health and /metrics are excluded.",
+  "tags": ["classbridge", "esof401"],
+  "timezone": "browser",
+  "editable": false,
+  "schemaVersion": 41,
+  "version": 1,
+  "time": { "from": "now-1h", "to": "now" },
+  "refresh": "15s",
+  "templating": { "list": [] },
+  "annotations": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "HTTP Request Count",
+      "description": "Total number of application HTTP requests since the backend last started (cumulative counter). The counter starts again from 0 when the backend restarts. /health and /metrics are not counted.",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "classbridge-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "classbridge-prometheus" },
+          "expr": "sum(http_server_requests_seconds_count{job=\"classbridge\", uri!~\"/health|/metrics\"})",
+          "legendFormat": "requests (total)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short", "decimals": 0, "min": 0 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Average Response Time",
+      "description": "Average time to answer one application HTTP request, in milliseconds, over the last 5 minutes. Empty (no data) when there were no requests in that window.",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "classbridge-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "classbridge-prometheus" },
+          "expr": "1000 * sum(rate(http_server_requests_seconds_sum{job=\"classbridge\", uri!~\"/health|/metrics\"}[5m])) / (sum(rate(http_server_requests_seconds_count{job=\"classbridge\", uri!~\"/health|/metrics\"}[5m])) > 0)",
+          "legendFormat": "average (ms)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "ms", "decimals": 1, "min": 0 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "HTTP Server Error Rate",
+      "description": "Percentage of application HTTP requests that returned 5xx over the last 5 minutes. 4xx (for example 401, 403) is not counted. Shows 0 when there is traffic but no 5xx. Shows no data when there is no traffic or the backend is down.",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "classbridge-prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "classbridge-prometheus" },
+          "expr": "(100 * (sum(rate(http_server_requests_seconds_count{job=\"classbridge\", uri!~\"/health|/metrics\", status=~\"5..\"}[5m])) or on() vector(0)) / (sum(rate(http_server_requests_seconds_count{job=\"classbridge\", uri!~\"/health|/metrics\"}[5m])) > 0)) and on() (up{job=\"classbridge\"} == 1)",
+          "legendFormat": "5xx (%)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 5 }
+            ]
+          },
+          "custom": { "thresholdsStyle": { "mode": "line" } }
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } }
+    }
+  ]
+}
