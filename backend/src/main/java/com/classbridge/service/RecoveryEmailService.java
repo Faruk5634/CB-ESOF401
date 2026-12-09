@@ -1,5 +1,7 @@
 package com.classbridge.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import jakarta.mail.MessagingException;
@@ -11,6 +13,8 @@ import org.springframework.util.StringUtils;
 
 @Service
 public class RecoveryEmailService {
+
+    private static final Logger log = LoggerFactory.getLogger(RecoveryEmailService.class);
 
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
     private final String smtpHost;
@@ -56,6 +60,7 @@ public class RecoveryEmailService {
             mailSender.send(message);
             return true;
         } catch (MessagingException | java.io.UnsupportedEncodingException | RuntimeException exception) {
+            log.error("Recovery e-mail delivery failed: errorType={}", exception.getClass().getSimpleName());
             return false;
         }
     }

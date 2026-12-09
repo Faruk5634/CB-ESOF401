@@ -162,7 +162,19 @@ $u = Read-Host "Grafana user"; $p = Read-Host "Grafana password" -AsSecureString
 
 ### The Compose project name is part of the configuration
 
-The Alloy discovery filter matches `com.docker.compose.project=cb-esof401`. This name comes from the folder name. If the project is started from another folder name, Alloy finds no backend. Run it from `CB-ESOF401` or use `docker compose -p cb-esof401`.
+The Alloy discovery filter matches `com.docker.compose.project=cb-esof401`. The name used to come from the folder name, so a ZIP download with another folder name would give Alloy no backend. `docker-compose.yml` now sets `name: cb-esof401` explicitly, which removes that dependence under normal defaults. Explicit overrides (`-p`, `COMPOSE_PROJECT_NAME`) still change the name and would break the Alloy filter again.
+
+### ERROR logging was missing
+
+Only INFO and WARN were logged by the application. A swallowed SMTP failure in `RecoveryEmailService` had no log at all. I added one ERROR line that logs only the exception type, and tested it with an isolated unit test (1 test, 0 failures, 0 errors; message `errorType=MailSendException`). I then rebuilt only the backend (46.6 s); health, Prometheus and a short traffic run were fine and new INFO/WARN logs reached Loki. Lesson: a failure that is caught and turned into a return value should still leave one safe log line. I did not trigger a live ERROR, so there is no Loki evidence for it. The full test suite was not rerun locally (25 tests expected, pending CI).
+
+### Temporary Loki 503 and a rejected log batch
+
+After the backend rebuild, the first Loki `/ready` check returned HTTP 503. A later check returned `ready` without any restart, configuration change or other action, so I do not know the cause. Alloy had also logged a batch that Loki rejected with HTTP 400 "entry too far behind"; Alloy reported dropping that batch. I did not establish why old entries were submitted again. Current delivery was confirmed (INFO and WARN with `student_id=20222022425` at 14:28:24 local time), but I cannot claim that no log lines are ever lost. **Lesson:** a green check after a red one is not an explanation; write down what is unknown.
+
+### Fresh-clone verification method
+
+I chose configuration validation of a fresh clone plus the runtime evidence above. I did not run a second stack, because the fixed project name and Alloy filter would need changes that make it a different configuration. A complete fresh-clone runtime test was therefore **not** performed.
 
 ### Verified manually by me
 
@@ -172,7 +184,7 @@ The Alloy discovery filter matches `com.docker.compose.project=cb-esof401`. This
 - The datasource reload API loaded Loki without restarting Grafana; Prometheus stayed the default datasource.
 - After 3 failed logins with fictional credentials, real backend JSON logs appeared in Grafana Explore. `|= "Login failed"` and `level="WARN"` worked, and `student_id` was visible in the original JSON line.
 - Loki label values: `service` → `backend`, `job` → `classbridge`, so no other container was collected.
-- ERROR-level logs were not demonstrated.
+- ERROR-level logs were not demonstrated live in Loki. ERROR logging was added later in `RecoveryEmailService` and verified only by an isolated automated test; the rebuilt backend was then checked in the running stack (INFO and WARN in Loki only).
 - All Step d evidence screenshots (20–28) were captured.
 
 ## 8. Step e – GitHub Actions
@@ -187,4 +199,62 @@ The Alloy discovery filter matches `com.docker.compose.project=cb-esof401`. This
 
 ### No local tools to run the workflow
 
-Docker Desktop was not running, and neither Python, `actionlint` nor `gh` were installed, so I could not run the tests against a temporary Postgres or build the image locally in this step. I validated the YAML with SnakeYAML from the Maven cache instead. The real result is only known after the first run on GitHub.
+Docker Desktop was not running, and neither Python, `actionlint` nor `gh` were installed, so in Step e I did not run `actionlint`, a fresh local Maven run or a fresh local Docker build. I validated the YAML with SnakeYAML from the Maven cache instead. The real result came from the first runs on GitHub (see below).
+
+### Verified on GitHub
+
+The feature-branch run passed (24 tests, 0 failures, 0 errors, 0 skipped) and skipped publishing. The pull request run passed. After the merge, the `main` run passed all three jobs on the second attempt.
+
+### First GHCR publish failed with `denied`
+
+**Problem:** On the first `main` run, Build and Test and Docker Package passed, `docker login` said `Login Succeeded` and all ten layers showed `Pushed`, but then the registry answered `error from registry: denied` and the step exited with code 1. The package had already been created. The token had `Packages: write` and the package listed this repository with the Admin role.
+
+**What fixed it:** **Re-run failed jobs**. The second attempt succeeded. I changed no workflow file, added no permissions and made no Personal Access Token.
+
+**Lesson:** The root cause is **not confirmed**. It may be a temporary registry-side problem, but I did not prove it. First check the token permissions and the package's Actions access, then re-run before changing the configuration.
+
+### `docker login` credential warning
+
+The login step printed a warning that the credential is stored unencrypted in a Docker config file. It was not an error. The runner is deleted after the job and the `GITHUB_TOKEN` expires, so I left it as it is.
+
+### PowerShell quoting broke `docker image inspect --format`
+
+**Problem:** A Go-template `--format` for the OCI labels failed in PowerShell with `template parsing error: template: :1: function "org" not defined`. The dots in label names such as `org.opencontainers.image.source` were not read as plain text.
+
+**Fix:** I used `docker image inspect <image> | ConvertFrom-Json` and read the labels as PowerShell object properties. The `source` and `revision` labels were confirmed.
+
+### Private assignment files were in the first commit
+
+`assignment/` was committed in the first development commit, so it would have been published. I rebuilt the branch in an isolated worktree without those files (backups and checks first, same commit messages, all application and deployment changes kept), added `/assignment/` to `.gitignore`, and updated `CLAUDE.md`. Published SHAs are different from the earlier local ones. Only the clean branch was pushed. See the Step e section of `config-explanations.md` for the steps.
+
+### Verified manually by me
+
+- GHCR has both tags (`latest` and the full commit SHA), and the package is Public.
+- I pulled the image with Docker Desktop (digest `sha256:46bd4963…c98cc035`) and confirmed the OCI labels. I did not start it.
+- Not tested: anonymous pulling, and whether the Maven cache was a hit.
+- Screenshots 29–41 were captured (41 in total).
+
+### PowerShell variable names are case-insensitive (traffic generator summary failed)
+
+**Problem:** I ran `scripts/generate-traffic.ps1` against the live stack. All HTTP requests behaved as expected (health 200, 6 × login/profile/schools 200, 3 deliberate failed logins 401), but the final summary printed `Unexpected errors: System.Collections.Hashtable` and the script failed at `if ($script:Bad -gt 0)` with `Cannot compare "System.Collections.Hashtable" because it is not IComparable`.
+
+**Root cause:** The error counter `$script:Bad` and the failed-login response variable `$bad` (a hashtable) are the **same variable**, because PowerShell variable names are case-insensitive and both live in the script scope. The response overwrote the counter.
+
+**Fix:** Renamed the counter to `$script:UnexpectedErrors` and the response to `$failedLoginResponse`. I checked the other names (`$Token`/`$token`, `$login`/`$loginJson`, `$Ok`, `$Neg`); function parameters are local, so they do not clash with script variables. HTTP behavior, parameters and security measures are unchanged.
+
+**Verified with isolated mocks (no HTTP):** I ran a copy of the script with `Send-Request` replaced by a fake function. An all-success scenario printed `7 / 1 / 0` and exited 0; a scenario with a mocked HTTP 500 printed `5 / 1 / 2` and exited 1; the PowerShell parser reported 0 errors. The corrected script was then run live and completed: 19 successful, 3 expected negative, 0 unexpected errors (the final process exit code was not independently captured).
+
+**Lesson:** Never use names that differ only by case in PowerShell, and use descriptive counter names. Test the summary and exit-code path, not just the requests.
+
+### Hidden password prompt was hard to use when Bash was launched from PowerShell
+
+**Problem:** When I started the Bash traffic generator from PowerShell, I had difficulty typing the password at the hidden prompt. `read -s` shows no characters and no asterisks, so it is easy to think nothing is being typed.
+
+**What fixed it:** Running the script directly in Git Bash. The prompt then worked, and the full run completed (19 successful, 3 expected negative, 0 unexpected errors, exit code 0). No script change was needed.
+
+**Root cause: not confirmed.** I did not investigate the terminal behavior, so I make no claim about why launching from PowerShell was difficult.
+
+**Lesson:** Silent input shows nothing by design. Type the password and press Enter, and for Bash use Git Bash (or a Linux/macOS terminal) directly. Native Linux and macOS were not tested.
+
+### Step f live verification summary
+Both scripts ran live against the Compose stack with the existing SUPERADMIN account. Grafana (request count about 59, cumulative; average response time about 39 ms in this local environment; server error rate 0 %) and Loki (15 INFO `Login succeeded`, 7 WARN `Login failed`, 20 `student_id` logs in separate rolling 15-minute queries) showed the traffic, including earlier test runs. HTTP 401 is a 4xx and does not raise the 5xx error rate. There was no live 500, ERROR log or `HighErrorRate` alert demonstration. Screenshots 42–47 were captured (47 in total).

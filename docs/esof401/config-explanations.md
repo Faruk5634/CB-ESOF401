@@ -72,7 +72,21 @@ Example line:
 - The password and the JWT token are never logged. The username is logged only on failure (approved in the plan).
 - `{}` placeholders (SLF4J) build the message only when the level is enabled.
 - The HTTP responses (401 / 200 + token) are unchanged.
-- ERROR-level lines already come from Spring and Tomcat when a request throws an unhandled exception (with `stack_trace` in the JSON).
+- ERROR-level lines also come from Spring and Tomcat when a request throws an unhandled exception (with `stack_trace` in the JSON).
+
+**ERROR logging (`RecoveryEmailService`).** The existing `catch` block in `send()` swallowed every failure of the SMTP send and returned `false`, so a delivery failure left no log line at all (the caller then answers HTTP 503). One line was added there:
+
+```java
+log.error("Recovery e-mail delivery failed: errorType={}", exception.getClass().getSimpleName());
+```
+
+- **Why ERROR:** SMTP is configured but the server could not deliver the e-mail. This is an unexpected server-side or infrastructure failure, not a user mistake. Wrong passwords (401) stay WARN; validation and authorization errors are not logged as ERROR.
+- **Why only the exception type:** exception messages and stack traces from mail libraries can contain the SMTP host, user name or the recipient address. The line logs just the class name (for example `MailSendException`); no recipient, code, password, token or SMTP setting. The exception is not passed as a throwable.
+- Behavior is unchanged: the method still returns `false` and the HTTP responses are the same. No other controller or service was changed.
+- **Verification:** `RecoveryEmailServiceLoggingTests` (plain unit test, mocked mail sender, fictional data, Logback `ListAppender` detached afterwards, no Spring context, database or SMTP) passed on 2026-12-09 (Amazon Corretto 17.0.19): 1 test, 0 failures, 0 errors, 0 skipped, BUILD SUCCESS, test time 1.340 s, Maven total 8.218 s. Observed message: `Recovery e-mail delivery failed: errorType=MailSendException`. Command: `./mvnw --batch-mode -Dtest=RecoveryEmailServiceLoggingTests test` (Java 17). It checks that `send` returns false, exactly one ERROR event is logged, it contains `errorType=MailSendException`, and it contains neither the recipient, the code nor the exception message.
+- **Runtime check (2026-12-09):** `docker compose up -d --build --no-deps backend` rebuilt and recreated only the backend (Docker build 18/18 steps, 46.6 s, Maven package step 42.0 s, dependency layer cached). Six services were running, five healthy; `/health` returned UP and the Prometheus target was UP. Regression run `.\scripts\generate-traffic.ps1 -Rounds 1 -DelaySeconds 0 -FailedLogins 1`: 4 successful (login, profile and schools returned 200), 1 expected 401, 0 unexpected errors. In Grafana Explore the recreated backend's logs appeared: INFO `Login succeeded` at 14:28:24.609 and WARN `Login failed` at 14:28:24.848 (local time), both with `student_id=20222022425`. Evidence screenshots 48–51 are kept outside the repository.
+- **Observed limitations:** the first Loki `/ready` check returned HTTP 503 and a later check returned `ready` with no restart or change (cause unknown). Alloy logs showed an earlier batch rejected by Loki with HTTP 400 "entry too far behind"; Alloy reported dropping it, and why the old entries were submitted again was not established. A scan of the last 500 Loki lines found no WARN or ERROR messages. No lossless delivery is claimed.
+- **Not done:** the full test suite was not rerun (25 tests expected, pending CI), and there is no live ERROR demonstration in Loki. Compose passes no `MAIL_*` variables, so this code path cannot be reached without configuring SMTP, which was deliberately not done.
 
 ### `backend/src/test/java/com/classbridge/ObservabilityEndpointsTests.java`
 
@@ -534,9 +548,9 @@ An Alloy config is a chain of *components*. Each one has a name (e.g. `discovery
 4. **`loki.process`** – `stage.json` reads the field `level` from the JSON line; `stage.labels` turns it into the label `level`. The log line itself is not changed, so `message`, `@timestamp`, `student_id` etc. stay visible. A non-JSON line (e.g. a startup banner) is **not** dropped; it is sent without a `level` label.
 5. **`loki.write`** – sends the lines to `http://loki:3100/loki/api/v1/push`. If Loki is not ready yet, it retries.
 
-**Compose project and service labels.** Docker Compose puts labels on every container it creates. I checked the running backend: `com.docker.compose.project = cb-esof401` (from the folder name) and `com.docker.compose.service = backend`. These stay the same when the container is recreated, unlike the container ID. So filtering on them only matches *our* backend, not Postgres, Grafana, Prometheus, Loki, Alloy or other projects.
+**Compose project and service labels.** Docker Compose puts labels on every container it creates. I checked the running backend: `com.docker.compose.project = cb-esof401` and `com.docker.compose.service = backend`. These stay the same when the container is recreated, unlike the container ID. So filtering on them only matches *our* backend, not Postgres, Grafana, Prometheus, Loki, Alloy or other projects.
 
-**Keep the project name `cb-esof401`.** The Compose file has no `name:`, so Compose takes the project name from the folder (`CB-ESOF401` → `cb-esof401`). The Alloy filter depends on this exact name. To reproduce the setup, run Compose from a folder named `CB-ESOF401`, or pass the name explicitly: `docker compose -p cb-esof401 up -d`. With a different project name Alloy would find no backend and collect no logs.
+**Keep the project name `cb-esof401`.** `docker-compose.yml` now starts with the top-level property `name: cb-esof401`. Before, the name came from the folder (`CB-ESOF401` → `cb-esof401`), so a ZIP download (for example `CB-ESOF401-main`) would silently give Alloy no backend to collect. With the explicit name the project is `cb-esof401` under normal defaults, whatever the clone or ZIP folder is called. Explicit overrides still win: `docker compose -p <name>` and the `COMPOSE_PROJECT_NAME` environment variable change the project name, and then Alloy would find no backend because its filter requires exactly `cb-esof401`. The value matches the project that was already running, so container, network and volume names (`cb-esof401-<service>-1`, `cb-esof401_default`, `cb-esof401_<volume>`) stay the same.
 
 **No Docker JSON wrapper stage.** With Docker's `json-file` log driver, log files on disk wrap each line as `{"log":"…","stream":"stdout","time":"…"}`. Alloy does not read those files; it uses the Docker API, which returns the original line. (The backend uses the `local` log driver, which the API also supports.) So the first stage can parse the application's JSON directly. An offline test confirmed this pipeline (see verification).
 
@@ -632,7 +646,7 @@ These automated checks validate the **configuration only**. The runtime behaviou
 | Loki label values | `service` → `backend`, `job` → `classbridge` (no other containers collected) |
 | Evidence | Screenshots 20–28 captured |
 
-Only INFO and WARN logs were seen. **ERROR-level logs were not demonstrated**; no failure was caused on purpose.
+INFO and WARN logs were verified live in Loki. No live ERROR-level Loki demonstration was performed; no failure was caused on purpose. ERROR logging is verified only by an isolated automated test (see the ERROR logging section).
 
 ### Step d limitations (still valid)
 
@@ -641,11 +655,11 @@ Only INFO and WARN logs were seen. **ERROR-level logs were not demonstrated**; n
 - Loki is a single-instance local educational deployment, not a highly available cluster.
 - Loki has no Docker healthcheck (distroless image without shell, `wget` or `curl`); readiness is checked manually through the Grafana container.
 - Alloy's saved positions help it resume reading, but do not guarantee exactly-once delivery.
-- The Alloy filter needs the Compose project name `cb-esof401` (see above).
+- The Alloy filter needs the Compose project name `cb-esof401`. `docker-compose.yml` now sets `name: cb-esof401` explicitly (see above).
 
 ## Step e – GitHub Actions CI and GHCR publishing
 
-File: `.github/workflows/ci.yml`. **Status: configured and checked locally only. It has not run on GitHub yet.**
+File: `.github/workflows/ci.yml`. **Status: configured, checked locally, and then verified on GitHub (see "GitHub runtime verification" below).**
 
 ### Basic ideas
 
@@ -718,7 +732,7 @@ GHCR (`ghcr.io`) is GitHub's container registry. Image: `ghcr.io/faruk5634/cb-es
 - `latest`: moves to the newest `main` build.
 - `<full commit SHA>`: never changes, so one exact build can be found and started again.
 
-The label `org.opencontainers.image.source` links the package to the repository on GitHub. A new package is private by default, even for a public repository. I will check visibility by hand (see the final instructions of Step e); it is not changed automatically.
+The label `org.opencontainers.image.source` links the package to the repository on GitHub. A new package is private by default, even for a public repository. Visibility is not changed automatically; I checked it by hand in the package settings (it was Public).
 
 ### Why publishing is limited to `main` pushes
 
@@ -729,7 +743,176 @@ Pull requests and feature branches may contain unreviewed code, and `latest` sho
 - YAML parsed (SnakeYAML from the local Maven cache): triggers, `permissions`, `needs` and the `if:` condition are as described above.
 - All three action SHAs compared against the official repositories.
 - Searched the workflow: no `pull_request_target`, no `.env`, the only secret reference is `secrets.GITHUB_TOKEN`.
+- NOT done locally in Step e: `actionlint`, a fresh local Maven test run and a fresh local Docker build (Docker Desktop was not running). The Maven tests were run in Step a and the Docker build in Step b; the Step e results come from GitHub, below.
 
-### Not yet verified (needs GitHub)
+### Not yet verified
 
-The workflow run itself, the Postgres service container, the Maven cache, the artifact upload, the GHCR push and the package visibility.
+- Cache behaviour: the Maven cache was configured, but I did not record whether it was a cache hit or miss.
+- Anonymous pulling was not tested independently (I was possibly logged in to Docker).
+- The root cause of the first GHCR failure (see below).
+
+### GitHub runtime verification (done by me on GitHub)
+
+Repository: `Faruk5634/CB-ESOF401` (public). This is separate from the local checks above.
+
+| Event | Result |
+|---|---|
+| First push to `esof401-deploy` | ClassBridge CI started. Build and Test passed on the Linux runner: **24 tests, 0 failures, 0 errors, 0 skipped**; Maven total time 33.841 s; the Spring Boot JAR was packaged. Docker Package built `classbridge-api:ci`. Surefire reports were uploaded as an artifact. Publish to GHCR was **skipped**, as designed. |
+| Pull request `esof401-deploy` → `main` | CI passed; Publish to GHCR skipped. |
+| Merge (merge commit) | The workflow on `main` ran all three jobs. |
+| First `main` run | Publish to GHCR **failed** (see below). |
+| Re-run of failed jobs | Publish to GHCR **succeeded**. |
+
+The test count in the workflow is not hardcoded; 24 is what Maven reported.
+
+### First GHCR publish failed, re-run succeeded
+
+Observed facts:
+
+- Build and Test and Docker Package succeeded.
+- `docker login` printed `Login Succeeded`, and all ten layers were reported `Pushed`.
+- The registry then answered `error from registry: denied` and the step exited with code 1.
+- The package already existed. Package settings (Manage Actions access) listed `CB-ESOF401` with the Admin role. The run's `GITHUB_TOKEN` permissions were `Contents: read`, `Metadata: read`, `Packages: write`.
+
+I used **Re-run failed jobs**, and the second attempt succeeded. I changed no workflow configuration, expanded no permissions and created no Personal Access Token.
+
+**Root cause: not confirmed.** A temporary registry-side problem is possible, but I did not prove it. Because a re-run fixed it with identical configuration, I could not find a configuration error in the workflow.
+
+A separate, non-fatal message appeared at login: Docker warned that the credential is stored unencrypted in a Docker config file on the runner. The runner is a throw-away VM, so this did not fail the job. The token is short-lived and the VM is deleted after the run.
+
+### GHCR package verification
+
+- Image `ghcr.io/faruk5634/cb-esof401`: both tags are present, `latest` and the full commit SHA.
+- Package visibility is **Public** (checked in the package settings by me; it was not changed by the workflow).
+- I pulled the image with Docker Desktop. Digest: `sha256:46bd4963c61e9e24e926c86798e138425875daae789b07f925c92033c98cc035`. The image appeared in the local image list.
+- I confirmed the OCI `source` and `revision` labels.
+- I did not start the pulled image; the existing Compose backend keeps running unchanged.
+
+### Cleaning the private assignment files out of the published history
+
+The `assignment/` folder (private course files) was committed in the first development commit. Before publishing I removed it from the history that would be pushed, without changing the work:
+
+1. Backed up the private files and a full Git bundle outside the repository, and verified them (bundle verification, file hashes).
+2. Created an isolated Git worktree from the original `origin/main` base.
+3. Recreated the first development commit without `assignment/`, keeping its author, date and message.
+4. Cherry-picked the five other development commits unchanged.
+5. Added `/assignment/` to `.gitignore` and changed the `CLAUDE.md` rule to say the folder is private, optional and must never be committed (one extra commit).
+6. Verified that no `assignment/` path and none of the private file contents exist anywhere in the history of the branch to publish, and that the tree differed from the original only by the removed files plus those two edits.
+7. Switched the working folder to the clean branch (keeping the same name `esof401-deploy`), restored the private files locally and verified them; verified the `.env` integrity.
+8. Pushed only the clean development branch; the old history stays in a local recovery branch that is never pushed.
+
+The commit SHAs of the published commits therefore differ from the ones in my earlier local notes.
+
+### Evidence screenshots (29–41)
+
+29 public repository · 30 feature-branch CI success · 31 Maven test results · 32 Docker packaging · 33 Surefire artifact · 34 pull request · 35 pull-request CI success · 36 merged pull request · 37 first GHCR publishing failure · 38 successful `main` pipeline · 39 successful GHCR publishing logs · 40 GHCR package and image tags · 41 successful image pull and OCI label verification.
+
+Total evidence so far: 41 screenshots.
+
+
+## Step f – Traffic generator (`scripts/`)
+
+Status: **implemented, statically checked, mock-tested and verified live (see "Runtime verification" below).**
+
+### Why a traffic generator?
+Prometheus and Grafana only show data when requests reach the backend. The scripts send a small, steady, sequential stream of real requests so the dashboard panels, the INFO/WARN logs and the Loki searches have something to show.
+
+### What the application offers (read from the source)
+| Item | Fact |
+|---|---|
+| Login | `POST /api/auth/login`, body `{"username","password"}` (both `@NotBlank`) |
+| Login answer | 200 `{"accessToken","tokenType":"Bearer","expiresIn":900}`; wrong user, wrong password or inactive account → empty **401** |
+| Profile | `GET /api/auth/user` – any authenticated role |
+| Read-only demo endpoint | `GET /api/superadmin/schools` – role `SUPERADMIN` only |
+| Announcements | `GET /api/announcements` – only `SCHOOL_ADMIN`, `SCHOOL_VICE_ADMIN`, `TEACHER`, and the account must belong to a school. **Superadmin gets 403**, so the scripts do not use it. |
+| First-login rule | If the JWT has `must_change_password=true`, every `/api/` call except `GET /api/auth/user` and `POST /api/auth/change-password` returns **403** |
+| Password change | `POST /api/auth/change-password`, `{"currentPassword","newPassword"}` (8–20 chars). It raises `credential_version`, so **old tokens stop working (401)** |
+| Rate limiting | None on login (only on password recovery). Failed logins are only logged (WARN). |
+
+The bootstrap Superadmin is created without `must_change_password`, so it can use the endpoints above directly. **No school, user or announcement is created by the scripts.** An empty schools list (`[]`) is still a normal 200 answer.
+
+### How the scripts work
+1. `GET /health` must return 200, otherwise the script stops.
+2. For each round (default 6): log in (200, INFO log), read the JWT from the `accessToken` field, call `GET /api/auth/user` and `GET /api/superadmin/schools` with `Authorization: Bearer <jwt>`, and in the first 3 rounds send one login for a **fictional** user (`traffic-demo-nobody`) that must answer **401** (WARN log).
+3. Wait `DelaySeconds` (default 20 s) between rounds (not after the last one). Prometheus scrapes every 15 s. Six rounds have five delays, so the run takes 100 s plus request time (a bit under 2 minutes), which spans several scrapes and gives the 5-minute `rate()` panels real values.
+4. Print a summary and exit.
+
+The Grafana panels exclude `/health` and `/metrics`, so the health check does not count. Login, profile and schools requests do.
+
+### 4xx versus 5xx
+A 401 means "the client is not authenticated" – the server worked correctly. Only **5xx** responses count in the *HTTP Server Error Rate* panel and the `HighErrorRate` alert. The scripts never send anything that should cause a 5xx, so **they do not demonstrate that alert or an ERROR log**.
+
+### Secure credential handling
+- No username, password or token is stored in the scripts. Use an existing account (e.g. the bootstrap Superadmin from your private `.env`) – the scripts never read `.env`.
+- Either set `CB_TRAFFIC_USERNAME` / `CB_TRAFFIC_PASSWORD` in the current terminal only, or type them when asked (PowerShell: `Read-Host -AsSecureString`; Bash: `read -s`).
+- The Bash script sends the JSON body and the Authorization header to `curl` through stdin (`-d @-`, `-H @-`), so they do not appear in the process list. No `set -x`, no verbose curl, no response bodies printed.
+- TLS verification is not disabled (the default is plain `http://localhost`).
+
+### Exit codes
+`0` = no unexpected errors. `1` = health check, login or any request answered unexpectedly (e.g. connection error, wrong status, missing `accessToken`). `2` = missing/invalid input. Failed authentication stops the run immediately.
+
+### Running
+Windows PowerShell 5.1+ (no extra tools):
+```powershell
+.\scripts\generate-traffic.ps1
+.\scripts\generate-traffic.ps1 -BaseUrl http://localhost:8080 -Rounds 10 -DelaySeconds 30
+```
+Bash (Linux/macOS/Git Bash; needs `bash`, `curl`, `sed`, `tr`; no `jq`):
+```bash
+bash scripts/generate-traffic.sh
+bash scripts/generate-traffic.sh http://localhost:8080 10 30 5   # URL rounds delay failed-logins
+```
+`.gitattributes` forces LF line endings for `*.sh`, otherwise Git on Windows could convert them to CRLF and Bash would fail.
+
+### Expected output (shape)
+```
+Health check OK
+Round 1/6
+  login            -> 200 OK
+  GET /api/auth/user         -> 200 OK
+  GET /api/superadmin/schools -> 200 OK
+  failed login (fictional user) -> 401 expected
+...
+---- Summary ----
+Successful requests      : 19
+Expected negative (401)  : 3
+Unexpected errors        : 0
+```
+(1 health check + 6 rounds × 3 successful calls = 19 successful, plus 3 expected 401s, with the defaults.)
+
+### Runtime verification (done by the student)
+
+**Validation levels.** *Static:* PowerShell parser and `bash -n`, invalid-argument checks, JSON helper tests. *Mock:* the PowerShell script with `Send-Request` replaced by a fake function (success and mocked HTTP 500), no HTTP sent. *Live:* the runs below against the Docker Compose stack with the existing SUPERADMIN account. No users, schools or announcements were created.
+
+**PowerShell (live, default parameters: 6 rounds, 20 s delay, 3 failed logins).** Health check HTTP 200 (application UP); 6 logins 200; 6 profile requests 200; 6 schools list requests 200; 3 deliberate failed logins 401. Summary: 19 successful, 3 expected negative, 0 unexpected errors (22 requests in total). The summary exception from the variable collision (see `lessons-learned.md`) no longer occurs. The final PowerShell process exit code was not independently captured.
+
+**Bash (live, Git Bash on Windows).** Short test `bash scripts/generate-traffic.sh http://localhost:8080 1 0 1`: 4 successful, 1 expected negative, 0 unexpected errors, exit code 0. The default full run then gave 19 / 3 / 0 and exit code 0. Native Linux and macOS were **not** tested.
+
+**Grafana (screenshot 43).** All three panels were checked on the dashboard titled with the student name and ID:
+- *HTTP Request Count* reached about 59. It is cumulative, so it includes earlier test runs and not only the last script execution.
+- *Average Response Time* was about 39 ms near the end of the interval. This is one observation from the local environment, not a performance benchmark.
+- *HTTP Server Error Rate* was 0 % during the observed traffic. HTTP 401 answers are client errors (4xx); only 5xx responses raise this rate, so the deliberate failed logins do not.
+
+**Loki (screenshots 44–46).** Three queries were run. Each is a separate rolling 15-minute window that also contains earlier test runs, so the counts cannot be attributed to a single script execution.
+
+| Query | Result |
+|---|---|
+| `{job="classbridge", service="backend", level="INFO"} \|= "Login succeeded"` | 15 INFO logs |
+| `{job="classbridge", service="backend", level="WARN"} \|= "Login failed"` | 7 WARN logs; they show the fictional username `traffic-demo-nobody` |
+| `{job="classbridge", service="backend"} \| json \| student_id="20222022425"` | 20 logs (13 INFO, 7 WARN); JSON fields `timestamp`, `level`, `message`, `student_id` |
+
+**Not demonstrated live:** the scripts send no HTTP 500 and cause no ERROR log, so there was **no** live 5xx, live ERROR log or `HighErrorRate` alert demonstration. ERROR logging itself is covered by an isolated automated test (see the ERROR logging section).
+
+**Remaining limitations:** no native Linux/macOS run; PowerShell exit code not captured; response time is not a benchmark.
+
+### Step f evidence screenshots (42–47)
+42 PowerShell traffic generator summary · 43 Grafana dashboard with all three panels, including the server error rate (one screenshot) · 44 Loki successful login INFO logs · 45 Loki failed login WARN logs · 46 Loki JSON `student_id` filtering · 47 Bash traffic generator successful execution.
+
+Total evidence so far: 47 screenshots.
+
+### Step f – final parameters and safety rules
+- **Parameters (both scripts):** base URL (default `http://localhost:8080`), rounds 1–100 (default 6), delay 0–300 s (default 20), failed logins 0–10 (default 3). Bash takes them as four optional positional arguments in that order, accepts at most 3 digits per number (no overflow) and rejects non-numbers, out-of-range values and extra arguments (exit 2). Use `bash scripts/generate-traffic.sh` – this works without `chmod +x`.
+- **Plain HTTP:** `http://` is allowed only for `localhost`, `127.0.0.1` and `[::1]`. Any other host must use `https://` so credentials are never sent unencrypted to a remote machine. Otherwise the script exits with 2.
+- **curl errors (Bash):** the curl exit code is checked as well as the HTTP status. If curl fails (timeout, incomplete transfer), the request counts as status `000`, an unexpected error, even if a 200 header arrived.
+- **JSON handling (Bash):** `\` and `"` in the username/password are escaped. Control characters (tab, newline…) are rejected without printing the value. The token is read with `sed`, tolerating spaces around the `:`.
+- **Temporary data:** the Bash response file is created private (`umask 077`, `chmod 600`), emptied right after the JWT is read, and deleted on exit. PowerShell sets the login response to `$null` after reading the token. Passwords and JWTs never appear in command-line arguments (Bash passes them to curl through stdin).
