@@ -1,0 +1,143 @@
+# ESOF401 – promtool unit tests for alert-rules.yml and the dashboard queries (step c)
+# Synthetic data only; nothing touches the running application.
+# Run: promtool test rules alert-rules.test.yml
+#
+# Series notation: 'a+bxN' = start at a, add b each step, N steps (step = interval).
+
+rule_files:
+  - alert-rules.yml
+
+evaluation_interval: 15s
+
+tests:
+  # 1. Backend unreachable -> pending first, firing after 1 minute.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="classbridge", instance="backend:8080"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: BackendDown
+        exp_alerts: []          # still pending (less than 1 minute)
+      - eval_time: 2m
+        alertname: BackendDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: classbridge
+              instance: backend:8080
+            exp_annotations:
+              summary: "ClassBridge backend is down"
+              description: "Prometheus could not scrape backend:8080 (job classbridge) for more than 1 minute."
+
+  # 2. Backend up -> no BackendDown.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="classbridge", instance="backend:8080"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: BackendDown
+        exp_alerts: []
+
+  # 3. 10% of application requests are 5xx -> HighErrorRate fires.
+  #    Heavy /health traffic is excluded (if it were counted, the rate would be below 5%).
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/schools", status="200"}'
+        values: '0+90x10'
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/schools", status="500"}'
+        values: '0+10x10'
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/health", status="200"}'
+        values: '0+1000x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "ClassBridge HTTP 5xx error rate is above 5%"
+              description: "10% of ClassBridge requests returned HTTP 5xx in the last 5 minutes."
+
+  # 4. Many 401/403 responses (4xx), no 5xx series at all -> no alert.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/schools", status="200"}'
+        values: '0+50x10'
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/auth/login", status="401"}'
+        values: '0+30x10'
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/schools", status="403"}'
+        values: '0+20x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  # 5. 5xx only on /health (monitoring traffic) -> no alert.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/schools", status="200"}'
+        values: '0+10x10'
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/health", status="503"}'
+        values: '0+100x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  # 6. No traffic: counters do not grow (old 5xx from before) -> 0/0 = NaN -> no alert.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/schools", status="200"}'
+        values: '40x10'
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/schools", status="500"}'
+        values: '5x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  # 7. Dashboard queries with traffic and no 5xx series, backend up.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="classbridge", instance="backend:8080"}'
+        values: '1x10'
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/schools", status="200"}'
+        values: '0+60x10'      # 60 requests per minute
+      - series: 'http_server_requests_seconds_sum{job="classbridge", uri="/api/schools", status="200"}'
+        values: '0+6x10'       # 6 seconds total per minute -> 0.1 s = 100 ms each
+    promql_expr_test:
+      # Error rate panel -> 0 (not empty) when there is traffic but no 5xx.
+      - expr: (100 * (sum(rate(http_server_requests_seconds_count{job="classbridge", uri!~"/health|/metrics", status=~"5.."}[5m])) or on() vector(0)) / (sum(rate(http_server_requests_seconds_count{job="classbridge", uri!~"/health|/metrics"}[5m])) > 0)) and on() (up{job="classbridge"} == 1)
+        eval_time: 7m
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      # Average response time panel -> 100 ms.
+      - expr: 1000 * sum(rate(http_server_requests_seconds_sum{job="classbridge", uri!~"/health|/metrics"}[5m])) / (sum(rate(http_server_requests_seconds_count{job="classbridge", uri!~"/health|/metrics"}[5m])) > 0)
+        eval_time: 7m
+        exp_samples:
+          - labels: '{}'
+            value: 100
+
+  # 8. Dashboard queries when the backend is down, or there is no traffic -> no data (not a fake 0).
+  - interval: 1m
+    input_series:
+      - series: 'up{job="classbridge", instance="backend:8080"}'
+        values: '0x10'
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/schools", status="200"}'
+        values: '0+60x10'
+      - series: 'http_server_requests_seconds_count{job="classbridge", uri="/api/teachers", status="200"}'
+        values: '7x10'
+      - series: 'http_server_requests_seconds_sum{job="classbridge", uri="/api/teachers", status="200"}'
+        values: '2x10'
+    promql_expr_test:
+      # Error rate panel: backend down -> empty.
+      - expr: (100 * (sum(rate(http_server_requests_seconds_count{job="classbridge", uri!~"/health|/metrics", status=~"5.."}[5m])) or on() vector(0)) / (sum(rate(http_server_requests_seconds_count{job="classbridge", uri!~"/health|/metrics"}[5m])) > 0)) and on() (up{job="classbridge"} == 1)
+        eval_time: 7m
+        exp_samples: []
+      # Average response time for a URI with no new requests -> empty.
+      - expr: 1000 * sum(rate(http_server_requests_seconds_sum{job="classbridge", uri="/api/teachers"}[5m])) / (sum(rate(http_server_requests_seconds_count{job="classbridge", uri="/api/teachers"}[5m])) > 0)
+        eval_time: 7m
+        exp_samples: []

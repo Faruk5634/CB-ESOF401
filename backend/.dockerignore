@@ -1,0 +1,28 @@
+# Build output (the image builds its own jar)
+target/
+
+# Git metadata
+.git
+.gitignore
+.gitattributes
+
+# IDE and editor files
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+
+# Local secrets and environment files
+.env
+.env.*
+*.secret
+
+# Logs and Docker files themselves
+*.log
+Dockerfile
+.dockerignore

@@ -1,0 +1,36 @@
+# ESOF401 step d – Loki configuration (grafana/loki:3.7.11)
+# LOCAL DEMONSTRATION ONLY: one Loki process, one copy of the data, files on a
+# Docker volume. This is NOT a production-ready, highly available logging cluster.
+
+# No login/tenant check. Acceptable only because Loki is not published to the
+# host; only containers in the Compose network (Alloy, Grafana) can reach it.
+auth_enabled: false
+
+server:
+  http_listen_port: 3100      # Alloy pushes here, Grafana queries here
+  log_level: info
+
+common:
+  instance_addr: 127.0.0.1    # single instance: it only talks to itself
+  path_prefix: /loki          # every working directory lives inside the loki-data volume
+  storage:
+    filesystem:               # store data as files, no cloud object storage
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1       # keep one copy of each log (there is only one Loki)
+  ring:
+    kvstore:
+      store: inmemory         # no Consul/etcd needed for a single instance
+
+schema_config:
+  configs:
+    - from: 2026-12-01        # this schema is used for logs from this date on
+      store: tsdb             # TSDB index (recommended index type)
+      object_store: filesystem
+      schema: v13             # current schema version for Loki 3.x
+      index:
+        prefix: index_
+        period: 24h           # one index file per day (required for tsdb)
+
+analytics:
+  reporting_enabled: false    # do not send usage statistics to Grafana Labs

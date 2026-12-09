@@ -1,0 +1,130 @@
+# ESOF401 Step e: Continuous Integration + image delivery to GHCR.
+# Flow: build-and-test  ->  docker-package  ->  publish-ghcr (main pushes only)
+name: ClassBridge CI
+
+on:
+  push:
+    branches: [esof401-deploy, main]
+  pull_request:            # ordinary pull_request (NOT pull_request_target)
+    branches: [main]
+  workflow_dispatch:       # manual "Run workflow" button
+
+# Default for every job: read-only access to the repository contents.
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------- 1
+  build-and-test:
+    name: 1. Build and Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:              # temporary database, deleted when the job ends
+        image: postgres:17
+        env:
+          # PUBLIC, DISPOSABLE, CI-ONLY values. Not the real .env credentials.
+          POSTGRES_DB: classbridge_ci
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password_not_secret
+        ports:
+          - 5432:5432        # job runs on the runner itself, so use localhost:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d classbridge_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 17 with Maven cache
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      # Git stores backend/mvnw without the executable bit (mode 100644).
+      - name: Make the Maven Wrapper executable
+        working-directory: backend
+        run: chmod +x mvnw
+
+      # clean verify = compile + run ALL tests. A failure stops the job.
+      # Flyway migrations run automatically when the Spring context starts.
+      - name: Maven clean verify
+        working-directory: backend
+        env:
+          DB_URL: jdbc:postgresql://localhost:5432/classbridge_ci
+          DB_USERNAME: ci_user
+          DB_PASSWORD: ci_password_not_secret
+          # Base64 of a public 47-byte test string (app needs >= 32 bytes).
+          JWT_SECRET: Y2ktb25seS1wdWJsaWMtdGVzdC1rZXktbm90LWEtc2VjcmV0LTAxMjM0NTY3ODk=
+          CLASSBRIDGE_ATTACHMENT_STORAGE_DIR: ${{ runner.temp }}/attachments
+        run: ./mvnw --batch-mode clean verify
+
+      - name: Upload test reports
+        if: always()         # also when tests fail
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: surefire-reports
+          path: backend/target/surefire-reports/
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------- 2
+  docker-package:
+    name: 2. Docker Package
+    needs: build-and-test    # runs only if job 1 succeeded
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Build only. Nothing is pushed. No secrets or build args are used.
+      - name: Build the Docker image (no push)
+        run: docker build --tag classbridge-api:ci backend
+
+  # ---------------------------------------------------------------- 3
+  publish-ghcr:
+    name: 3. Publish to GHCR
+    needs: [build-and-test, docker-package]
+    # Only for a push to main. Never for pull requests or manual runs.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # The ONLY job allowed to write packages.
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # automatic, short-lived
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push image (latest + commit SHA)
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"    # ,, = lowercase (GHCR requires it)
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag "${IMAGE}:latest" \
+            --tag "${IMAGE}:${GITHUB_SHA}" \
+            backend
+          docker push "${IMAGE}:latest"
+          docker push "${IMAGE}:${GITHUB_SHA}"

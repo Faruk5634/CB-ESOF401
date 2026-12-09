@@ -1,0 +1,10 @@
+apiVersion: 1
+
+datasources:
+  - name: Loki
+    type: loki
+    uid: classbridge-loki        # fixed ID, never changes
+    access: proxy                # the Grafana server calls Loki, not the browser
+    url: http://loki:3100        # Compose service name of Loki
+    isDefault: false             # Prometheus stays the default datasource
+    editable: false              # managed by this file only

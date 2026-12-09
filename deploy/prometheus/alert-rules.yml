@@ -1,0 +1,37 @@
+# ESOF401 – Prometheus alert rules (step c)
+# Alerts are shown on the Prometheus "Alerts" page. No Alertmanager is used.
+#
+# Metric names checked on the running backend's /metrics (Spring Boot 4.1.1 / Micrometer):
+#   http_server_requests_seconds_count  -> number of HTTP requests (counter)
+#   labels used: status ("200", "401", "500", ...), uri ("/health", "/metrics", ...)
+
+groups:
+  - name: classbridge
+    rules:
+      - alert: BackendDown
+        # up = 1 if the last scrape worked, 0 if it failed.
+        expr: up{job="classbridge"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ClassBridge backend is down"
+          description: "Prometheus could not scrape {{ $labels.instance }} (job {{ $labels.job }}) for more than 1 minute."
+
+      - alert: HighErrorRate
+        # Share of HTTP 5xx responses in all requests over the last 5 minutes.
+        # /health and /metrics are monitoring traffic and are excluded.
+        # Only 5xx counts as a server error (401, 403, 404 are 4xx and are not counted).
+        # - No 5xx series yet  -> the top part is empty -> no result -> no alert.
+        # - No traffic at all  -> 0 / 0 = NaN, and NaN > 0.05 is false -> no alert.
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="classbridge", uri!~"/health|/metrics", status=~"5.."}[5m]))
+          /
+          sum(rate(http_server_requests_seconds_count{job="classbridge", uri!~"/health|/metrics"}[5m]))
+          > 0.05
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ClassBridge HTTP 5xx error rate is above 5%"
+          description: "{{ $value | humanizePercentage }} of ClassBridge requests returned HTTP 5xx in the last 5 minutes."

@@ -1,0 +1,144 @@
+# ESOF401 – ClassBridge deployment (step b: postgres + backend, step c: prometheus + grafana,
+# step d: loki + alloy)
+# Values come from the .env file next to this file. See .env.example.
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: classbridge
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is not set. Copy .env.example to .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set. Copy .env.example to .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    # No "ports:" here. Only containers in this Compose network can reach the database.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  backend:
+    build: ./backend
+    image: classbridge-backend:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/classbridge
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME is not set. Copy .env.example to .env}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set. Copy .env.example to .env}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set. Copy .env.example to .env}
+      STUDENT_ID: ${STUDENT_ID:?STUDENT_ID is not set. Copy .env.example to .env}
+      BOOTSTRAP_SUPERADMIN_USERNAME: ${BOOTSTRAP_SUPERADMIN_USERNAME:-}
+      BOOTSTRAP_SUPERADMIN_PASSWORD: ${BOOTSTRAP_SUPERADMIN_PASSWORD:-}
+      CLASSBRIDGE_ATTACHMENT_STORAGE_DIR: /data/attachments
+    volumes:
+      - attachments:/data/attachments
+    healthcheck:
+      # curl exists in eclipse-temurin:17.0.21.1_2-jre (checked with "command -v curl").
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    # The image's default command already reads /etc/prometheus/prometheus.yml
+    # and stores data in /prometheus.
+    ports:
+      - "127.0.0.1:9090:9090"   # only reachable from this computer
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      # The image has no curl; BusyBox wget exists (/bin/wget).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  grafana:
+    image: grafana/grafana:13.3.2   # grafana/grafana is the Open Source (OSS) edition
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"   # only reachable from this computer
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?GRAFANA_ADMIN_USER is not set. See .env.example}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is not set. See .env.example}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/etc/grafana/dashboards:ro
+    healthcheck:
+      # The image (Alpine) has no curl; wget exists (/usr/bin/wget).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  loki:
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki-config.yml"]
+    # No "ports:". Alloy and Grafana reach it as loki:3100 inside the Compose network.
+    volumes:
+      - ./deploy/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki-data:/loki   # /loki is owned by the image user 10001, so Loki can write here
+    # No healthcheck: the image is distroless (only /usr/bin/loki, no shell,
+    # wget or curl). Readiness is checked manually with GET http://loki:3100/ready.
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    restart: unless-stopped
+    depends_on:
+      loki:
+        condition: service_started   # Loki has no healthcheck; Alloy retries pushes anyway
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data            # positions and component state
+      - --server.http.listen-addr=0.0.0.0:12345       # Alloy UI inside the container
+    user: alloy            # non-root user from the image (instead of the default root)
+    group_add:
+      - "0"                # socket is root:root mode 660 on Docker Desktop; group access is enough
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:12345:12345"   # Alloy UI, only reachable from this computer
+    volumes:
+      - ./deploy/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # :ro only stops changes to the socket file. It does NOT make the Docker API read-only.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy/data
+    healthcheck:
+      # The image has no curl or wget; bash exists. Bash opens a TCP connection,
+      # sends GET /-/ready and checks that the answer is HTTP 200.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/12345 && printf 'GET /-/ready HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  postgres-data:
+  attachments:
+  prometheus-data:
+  grafana-data:
+  loki-data:
+  alloy-data:

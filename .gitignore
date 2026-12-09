@@ -4,6 +4,9 @@
 !.env.example
 *.secret
 
+# Private local assignment materials (never commit)
+/assignment/
+
 # IntelliJ IDEA workspace
 .idea/
 *.iml
