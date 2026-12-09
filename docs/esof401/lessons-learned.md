@@ -221,3 +221,28 @@ The login step printed a warning that the credential is stored unencrypted in a 
 - I pulled the image with Docker Desktop (digest `sha256:46bd4963…c98cc035`) and confirmed the OCI labels. I did not start it.
 - Not tested: anonymous pulling, and whether the Maven cache was a hit.
 - Screenshots 29–41 were captured (41 in total).
+
+### PowerShell variable names are case-insensitive (traffic generator summary failed)
+
+**Problem:** I ran `scripts/generate-traffic.ps1` against the live stack. All HTTP requests behaved as expected (health 200, 6 × login/profile/schools 200, 3 deliberate failed logins 401), but the final summary printed `Unexpected errors: System.Collections.Hashtable` and the script failed at `if ($script:Bad -gt 0)` with `Cannot compare "System.Collections.Hashtable" because it is not IComparable`.
+
+**Root cause:** The error counter `$script:Bad` and the failed-login response variable `$bad` (a hashtable) are the **same variable**, because PowerShell variable names are case-insensitive and both live in the script scope. The response overwrote the counter.
+
+**Fix:** Renamed the counter to `$script:UnexpectedErrors` and the response to `$failedLoginResponse`. I checked the other names (`$Token`/`$token`, `$login`/`$loginJson`, `$Ok`, `$Neg`); function parameters are local, so they do not clash with script variables. HTTP behavior, parameters and security measures are unchanged.
+
+**Verified with isolated mocks (no HTTP):** I ran a copy of the script with `Send-Request` replaced by a fake function. An all-success scenario printed `7 / 1 / 0` and exited 0; a scenario with a mocked HTTP 500 printed `5 / 1 / 2` and exited 1; the PowerShell parser reported 0 errors. The corrected script was then run live and completed: 19 successful, 3 expected negative, 0 unexpected errors (the final process exit code was not independently captured).
+
+**Lesson:** Never use names that differ only by case in PowerShell, and use descriptive counter names. Test the summary and exit-code path, not just the requests.
+
+### Hidden password prompt was hard to use when Bash was launched from PowerShell
+
+**Problem:** When I started the Bash traffic generator from PowerShell, I had difficulty typing the password at the hidden prompt. `read -s` shows no characters and no asterisks, so it is easy to think nothing is being typed.
+
+**What fixed it:** Running the script directly in Git Bash. The prompt then worked, and the full run completed (19 successful, 3 expected negative, 0 unexpected errors, exit code 0). No script change was needed.
+
+**Root cause: not confirmed.** I did not investigate the terminal behavior, so I make no claim about why launching from PowerShell was difficult.
+
+**Lesson:** Silent input shows nothing by design. Type the password and press Enter, and for Bash use Git Bash (or a Linux/macOS terminal) directly. Native Linux and macOS were not tested.
+
+### Step f live verification summary
+Both scripts ran live against the Compose stack with the existing SUPERADMIN account. Grafana (request count about 59, cumulative; average response time about 39 ms in this local environment; server error rate 0 %) and Loki (15 INFO `Login succeeded`, 7 WARN `Login failed`, 20 `student_id` logs in separate rolling 15-minute queries) showed the traffic, including earlier test runs. HTTP 401 is a 4xx and does not raise the 5xx error rate. There was no live 500, ERROR log or `HighErrorRate` alert demonstration. Screenshots 42–47 were captured (47 in total).

@@ -794,3 +794,111 @@ The commit SHAs of the published commits therefore differ from the ones in my ea
 29 public repository · 30 feature-branch CI success · 31 Maven test results · 32 Docker packaging · 33 Surefire artifact · 34 pull request · 35 pull-request CI success · 36 merged pull request · 37 first GHCR publishing failure · 38 successful `main` pipeline · 39 successful GHCR publishing logs · 40 GHCR package and image tags · 41 successful image pull and OCI label verification.
 
 Total evidence so far: 41 screenshots.
+
+
+## Step f – Traffic generator (`scripts/`)
+
+Status: **implemented, statically checked, mock-tested and verified live (see "Runtime verification" below).**
+
+### Why a traffic generator?
+Prometheus and Grafana only show data when requests reach the backend. The scripts send a small, steady, sequential stream of real requests so the dashboard panels, the INFO/WARN logs and the Loki searches have something to show.
+
+### What the application offers (read from the source)
+| Item | Fact |
+|---|---|
+| Login | `POST /api/auth/login`, body `{"username","password"}` (both `@NotBlank`) |
+| Login answer | 200 `{"accessToken","tokenType":"Bearer","expiresIn":900}`; wrong user, wrong password or inactive account → empty **401** |
+| Profile | `GET /api/auth/user` – any authenticated role |
+| Read-only demo endpoint | `GET /api/superadmin/schools` – role `SUPERADMIN` only |
+| Announcements | `GET /api/announcements` – only `SCHOOL_ADMIN`, `SCHOOL_VICE_ADMIN`, `TEACHER`, and the account must belong to a school. **Superadmin gets 403**, so the scripts do not use it. |
+| First-login rule | If the JWT has `must_change_password=true`, every `/api/` call except `GET /api/auth/user` and `POST /api/auth/change-password` returns **403** |
+| Password change | `POST /api/auth/change-password`, `{"currentPassword","newPassword"}` (8–20 chars). It raises `credential_version`, so **old tokens stop working (401)** |
+| Rate limiting | None on login (only on password recovery). Failed logins are only logged (WARN). |
+
+The bootstrap Superadmin is created without `must_change_password`, so it can use the endpoints above directly. **No school, user or announcement is created by the scripts.** An empty schools list (`[]`) is still a normal 200 answer.
+
+### How the scripts work
+1. `GET /health` must return 200, otherwise the script stops.
+2. For each round (default 6): log in (200, INFO log), read the JWT from the `accessToken` field, call `GET /api/auth/user` and `GET /api/superadmin/schools` with `Authorization: Bearer <jwt>`, and in the first 3 rounds send one login for a **fictional** user (`traffic-demo-nobody`) that must answer **401** (WARN log).
+3. Wait `DelaySeconds` (default 20 s) between rounds (not after the last one). Prometheus scrapes every 15 s. Six rounds have five delays, so the run takes 100 s plus request time (a bit under 2 minutes), which spans several scrapes and gives the 5-minute `rate()` panels real values.
+4. Print a summary and exit.
+
+The Grafana panels exclude `/health` and `/metrics`, so the health check does not count. Login, profile and schools requests do.
+
+### 4xx versus 5xx
+A 401 means "the client is not authenticated" – the server worked correctly. Only **5xx** responses count in the *HTTP Server Error Rate* panel and the `HighErrorRate` alert. The scripts never send anything that should cause a 5xx, so **they do not demonstrate that alert or an ERROR log**.
+
+### Secure credential handling
+- No username, password or token is stored in the scripts. Use an existing account (e.g. the bootstrap Superadmin from your private `.env`) – the scripts never read `.env`.
+- Either set `CB_TRAFFIC_USERNAME` / `CB_TRAFFIC_PASSWORD` in the current terminal only, or type them when asked (PowerShell: `Read-Host -AsSecureString`; Bash: `read -s`).
+- The Bash script sends the JSON body and the Authorization header to `curl` through stdin (`-d @-`, `-H @-`), so they do not appear in the process list. No `set -x`, no verbose curl, no response bodies printed.
+- TLS verification is not disabled (the default is plain `http://localhost`).
+
+### Exit codes
+`0` = no unexpected errors. `1` = health check, login or any request answered unexpectedly (e.g. connection error, wrong status, missing `accessToken`). `2` = missing/invalid input. Failed authentication stops the run immediately.
+
+### Running
+Windows PowerShell 5.1+ (no extra tools):
+```powershell
+.\scripts\generate-traffic.ps1
+.\scripts\generate-traffic.ps1 -BaseUrl http://localhost:8080 -Rounds 10 -DelaySeconds 30
+```
+Bash (Linux/macOS/Git Bash; needs `bash`, `curl`, `sed`, `tr`; no `jq`):
+```bash
+bash scripts/generate-traffic.sh
+bash scripts/generate-traffic.sh http://localhost:8080 10 30 5   # URL rounds delay failed-logins
+```
+`.gitattributes` forces LF line endings for `*.sh`, otherwise Git on Windows could convert them to CRLF and Bash would fail.
+
+### Expected output (shape)
+```
+Health check OK
+Round 1/6
+  login            -> 200 OK
+  GET /api/auth/user         -> 200 OK
+  GET /api/superadmin/schools -> 200 OK
+  failed login (fictional user) -> 401 expected
+...
+---- Summary ----
+Successful requests      : 19
+Expected negative (401)  : 3
+Unexpected errors        : 0
+```
+(1 health check + 6 rounds × 3 successful calls = 19 successful, plus 3 expected 401s, with the defaults.)
+
+### Runtime verification (done by the student)
+
+**Validation levels.** *Static:* PowerShell parser and `bash -n`, invalid-argument checks, JSON helper tests. *Mock:* the PowerShell script with `Send-Request` replaced by a fake function (success and mocked HTTP 500), no HTTP sent. *Live:* the runs below against the Docker Compose stack with the existing SUPERADMIN account. No users, schools or announcements were created.
+
+**PowerShell (live, default parameters: 6 rounds, 20 s delay, 3 failed logins).** Health check HTTP 200 (application UP); 6 logins 200; 6 profile requests 200; 6 schools list requests 200; 3 deliberate failed logins 401. Summary: 19 successful, 3 expected negative, 0 unexpected errors (22 requests in total). The summary exception from the variable collision (see `lessons-learned.md`) no longer occurs. The final PowerShell process exit code was not independently captured.
+
+**Bash (live, Git Bash on Windows).** Short test `bash scripts/generate-traffic.sh http://localhost:8080 1 0 1`: 4 successful, 1 expected negative, 0 unexpected errors, exit code 0. The default full run then gave 19 / 3 / 0 and exit code 0. Native Linux and macOS were **not** tested.
+
+**Grafana (screenshot 43).** All three panels were checked on the dashboard titled with the student name and ID:
+- *HTTP Request Count* reached about 59. It is cumulative, so it includes earlier test runs and not only the last script execution.
+- *Average Response Time* was about 39 ms near the end of the interval. This is one observation from the local environment, not a performance benchmark.
+- *HTTP Server Error Rate* was 0 % during the observed traffic. HTTP 401 answers are client errors (4xx); only 5xx responses raise this rate, so the deliberate failed logins do not.
+
+**Loki (screenshots 44–46).** Three queries were run. Each is a separate rolling 15-minute window that also contains earlier test runs, so the counts cannot be attributed to a single script execution.
+
+| Query | Result |
+|---|---|
+| `{job="classbridge", service="backend", level="INFO"} \|= "Login succeeded"` | 15 INFO logs |
+| `{job="classbridge", service="backend", level="WARN"} \|= "Login failed"` | 7 WARN logs; they show the fictional username `traffic-demo-nobody` |
+| `{job="classbridge", service="backend"} \| json \| student_id="20222022425"` | 20 logs (13 INFO, 7 WARN); JSON fields `timestamp`, `level`, `message`, `student_id` |
+
+**Not demonstrated:** the scripts send no HTTP 500 and cause no ERROR log, so there was **no** live 5xx, ERROR log or `HighErrorRate` alert demonstration.
+
+**Remaining limitations:** no native Linux/macOS run; PowerShell exit code not captured; response time is not a benchmark.
+
+### Step f evidence screenshots (42–47)
+42 PowerShell traffic generator summary · 43 Grafana dashboard with all three panels, including the server error rate (one screenshot) · 44 Loki successful login INFO logs · 45 Loki failed login WARN logs · 46 Loki JSON `student_id` filtering · 47 Bash traffic generator successful execution.
+
+Total evidence so far: 47 screenshots.
+
+### Step f – final parameters and safety rules
+- **Parameters (both scripts):** base URL (default `http://localhost:8080`), rounds 1–100 (default 6), delay 0–300 s (default 20), failed logins 0–10 (default 3). Bash takes them as four optional positional arguments in that order, accepts at most 3 digits per number (no overflow) and rejects non-numbers, out-of-range values and extra arguments (exit 2). Use `bash scripts/generate-traffic.sh` – this works without `chmod +x`.
+- **Plain HTTP:** `http://` is allowed only for `localhost`, `127.0.0.1` and `[::1]`. Any other host must use `https://` so credentials are never sent unencrypted to a remote machine. Otherwise the script exits with 2.
+- **curl errors (Bash):** the curl exit code is checked as well as the HTTP status. If curl fails (timeout, incomplete transfer), the request counts as status `000`, an unexpected error, even if a 200 header arrived.
+- **JSON handling (Bash):** `\` and `"` in the username/password are escaped. Control characters (tab, newline…) are rejected without printing the value. The token is read with `sed`, tolerating spaces around the `:`.
+- **Temporary data:** the Bash response file is created private (`umask 077`, `chmod 600`), emptied right after the JWT is read, and deleted on exit. PowerShell sets the login response to `$null` after reading the token. Passwords and JWTs never appear in command-line arguments (Bash passes them to curl through stdin).
