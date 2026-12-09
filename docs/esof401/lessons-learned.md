@@ -187,4 +187,37 @@ The Alloy discovery filter matches `com.docker.compose.project=cb-esof401`. This
 
 ### No local tools to run the workflow
 
-Docker Desktop was not running, and neither Python, `actionlint` nor `gh` were installed, so I could not run the tests against a temporary Postgres or build the image locally in this step. I validated the YAML with SnakeYAML from the Maven cache instead. The real result is only known after the first run on GitHub.
+Docker Desktop was not running, and neither Python, `actionlint` nor `gh` were installed, so in Step e I did not run `actionlint`, a fresh local Maven run or a fresh local Docker build. I validated the YAML with SnakeYAML from the Maven cache instead. The real result came from the first runs on GitHub (see below).
+
+### Verified on GitHub
+
+The feature-branch run passed (24 tests, 0 failures, 0 errors, 0 skipped) and skipped publishing. The pull request run passed. After the merge, the `main` run passed all three jobs on the second attempt.
+
+### First GHCR publish failed with `denied`
+
+**Problem:** On the first `main` run, Build and Test and Docker Package passed, `docker login` said `Login Succeeded` and all ten layers showed `Pushed`, but then the registry answered `error from registry: denied` and the step exited with code 1. The package had already been created. The token had `Packages: write` and the package listed this repository with the Admin role.
+
+**What fixed it:** **Re-run failed jobs**. The second attempt succeeded. I changed no workflow file, added no permissions and made no Personal Access Token.
+
+**Lesson:** The root cause is **not confirmed**. It may be a temporary registry-side problem, but I did not prove it. First check the token permissions and the package's Actions access, then re-run before changing the configuration.
+
+### `docker login` credential warning
+
+The login step printed a warning that the credential is stored unencrypted in a Docker config file. It was not an error. The runner is deleted after the job and the `GITHUB_TOKEN` expires, so I left it as it is.
+
+### PowerShell quoting broke `docker image inspect --format`
+
+**Problem:** A Go-template `--format` for the OCI labels failed in PowerShell with `template parsing error: template: :1: function "org" not defined`. The dots in label names such as `org.opencontainers.image.source` were not read as plain text.
+
+**Fix:** I used `docker image inspect <image> | ConvertFrom-Json` and read the labels as PowerShell object properties. The `source` and `revision` labels were confirmed.
+
+### Private assignment files were in the first commit
+
+`assignment/` was committed in the first development commit, so it would have been published. I rebuilt the branch in an isolated worktree without those files (backups and checks first, same commit messages, all application and deployment changes kept), added `/assignment/` to `.gitignore`, and updated `CLAUDE.md`. Published SHAs are different from the earlier local ones. Only the clean branch was pushed. See the Step e section of `config-explanations.md` for the steps.
+
+### Verified manually by me
+
+- GHCR has both tags (`latest` and the full commit SHA), and the package is Public.
+- I pulled the image with Docker Desktop (digest `sha256:46bd4963…c98cc035`) and confirmed the OCI labels. I did not start it.
+- Not tested: anonymous pulling, and whether the Maven cache was a hit.
+- Screenshots 29–41 were captured (41 in total).

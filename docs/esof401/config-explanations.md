@@ -645,7 +645,7 @@ Only INFO and WARN logs were seen. **ERROR-level logs were not demonstrated**; n
 
 ## Step e – GitHub Actions CI and GHCR publishing
 
-File: `.github/workflows/ci.yml`. **Status: configured and checked locally only. It has not run on GitHub yet.**
+File: `.github/workflows/ci.yml`. **Status: configured, checked locally, and then verified on GitHub (see "GitHub runtime verification" below).**
 
 ### Basic ideas
 
@@ -718,7 +718,7 @@ GHCR (`ghcr.io`) is GitHub's container registry. Image: `ghcr.io/faruk5634/cb-es
 - `latest`: moves to the newest `main` build.
 - `<full commit SHA>`: never changes, so one exact build can be found and started again.
 
-The label `org.opencontainers.image.source` links the package to the repository on GitHub. A new package is private by default, even for a public repository. I will check visibility by hand (see the final instructions of Step e); it is not changed automatically.
+The label `org.opencontainers.image.source` links the package to the repository on GitHub. A new package is private by default, even for a public repository. Visibility is not changed automatically; I checked it by hand in the package settings (it was Public).
 
 ### Why publishing is limited to `main` pushes
 
@@ -729,7 +729,68 @@ Pull requests and feature branches may contain unreviewed code, and `latest` sho
 - YAML parsed (SnakeYAML from the local Maven cache): triggers, `permissions`, `needs` and the `if:` condition are as described above.
 - All three action SHAs compared against the official repositories.
 - Searched the workflow: no `pull_request_target`, no `.env`, the only secret reference is `secrets.GITHUB_TOKEN`.
+- NOT done locally in Step e: `actionlint`, a fresh local Maven test run and a fresh local Docker build (Docker Desktop was not running). The Maven tests were run in Step a and the Docker build in Step b; the Step e results come from GitHub, below.
 
-### Not yet verified (needs GitHub)
+### Not yet verified
 
-The workflow run itself, the Postgres service container, the Maven cache, the artifact upload, the GHCR push and the package visibility.
+- Cache behaviour: the Maven cache was configured, but I did not record whether it was a cache hit or miss.
+- Anonymous pulling was not tested independently (I was possibly logged in to Docker).
+- The root cause of the first GHCR failure (see below).
+
+### GitHub runtime verification (done by me on GitHub)
+
+Repository: `Faruk5634/CB-ESOF401` (public). This is separate from the local checks above.
+
+| Event | Result |
+|---|---|
+| First push to `esof401-deploy` | ClassBridge CI started. Build and Test passed on the Linux runner: **24 tests, 0 failures, 0 errors, 0 skipped**; Maven total time 33.841 s; the Spring Boot JAR was packaged. Docker Package built `classbridge-api:ci`. Surefire reports were uploaded as an artifact. Publish to GHCR was **skipped**, as designed. |
+| Pull request `esof401-deploy` → `main` | CI passed; Publish to GHCR skipped. |
+| Merge (merge commit) | The workflow on `main` ran all three jobs. |
+| First `main` run | Publish to GHCR **failed** (see below). |
+| Re-run of failed jobs | Publish to GHCR **succeeded**. |
+
+The test count in the workflow is not hardcoded; 24 is what Maven reported.
+
+### First GHCR publish failed, re-run succeeded
+
+Observed facts:
+
+- Build and Test and Docker Package succeeded.
+- `docker login` printed `Login Succeeded`, and all ten layers were reported `Pushed`.
+- The registry then answered `error from registry: denied` and the step exited with code 1.
+- The package already existed. Package settings (Manage Actions access) listed `CB-ESOF401` with the Admin role. The run's `GITHUB_TOKEN` permissions were `Contents: read`, `Metadata: read`, `Packages: write`.
+
+I used **Re-run failed jobs**, and the second attempt succeeded. I changed no workflow configuration, expanded no permissions and created no Personal Access Token.
+
+**Root cause: not confirmed.** A temporary registry-side problem is possible, but I did not prove it. Because a re-run fixed it with identical configuration, I could not find a configuration error in the workflow.
+
+A separate, non-fatal message appeared at login: Docker warned that the credential is stored unencrypted in a Docker config file on the runner. The runner is a throw-away VM, so this did not fail the job. The token is short-lived and the VM is deleted after the run.
+
+### GHCR package verification
+
+- Image `ghcr.io/faruk5634/cb-esof401`: both tags are present, `latest` and the full commit SHA.
+- Package visibility is **Public** (checked in the package settings by me; it was not changed by the workflow).
+- I pulled the image with Docker Desktop. Digest: `sha256:46bd4963c61e9e24e926c86798e138425875daae789b07f925c92033c98cc035`. The image appeared in the local image list.
+- I confirmed the OCI `source` and `revision` labels.
+- I did not start the pulled image; the existing Compose backend keeps running unchanged.
+
+### Cleaning the private assignment files out of the published history
+
+The `assignment/` folder (private course files) was committed in the first development commit. Before publishing I removed it from the history that would be pushed, without changing the work:
+
+1. Backed up the private files and a full Git bundle outside the repository, and verified them (bundle verification, file hashes).
+2. Created an isolated Git worktree from the original `origin/main` base.
+3. Recreated the first development commit without `assignment/`, keeping its author, date and message.
+4. Cherry-picked the five other development commits unchanged.
+5. Added `/assignment/` to `.gitignore` and changed the `CLAUDE.md` rule to say the folder is private, optional and must never be committed (one extra commit).
+6. Verified that no `assignment/` path and none of the private file contents exist anywhere in the history of the branch to publish, and that the tree differed from the original only by the removed files plus those two edits.
+7. Switched the working folder to the clean branch (keeping the same name `esof401-deploy`), restored the private files locally and verified them; verified the `.env` integrity.
+8. Pushed only the clean development branch; the old history stays in a local recovery branch that is never pushed.
+
+The commit SHAs of the published commits therefore differ from the ones in my earlier local notes.
+
+### Evidence screenshots (29–41)
+
+29 public repository · 30 feature-branch CI success · 31 Maven test results · 32 Docker packaging · 33 Surefire artifact · 34 pull request · 35 pull-request CI success · 36 merged pull request · 37 first GHCR publishing failure · 38 successful `main` pipeline · 39 successful GHCR publishing logs · 40 GHCR package and image tags · 41 successful image pull and OCI label verification.
+
+Total evidence so far: 41 screenshots.
