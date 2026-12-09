@@ -1,3 +1,5 @@
+name: cb-esof401   # fixed project name; Alloy filters on the label project=cb-esof401
+
 # ESOF401 – ClassBridge deployment (step b: postgres + backend, step c: prometheus + grafana,
 # step d: loki + alloy)
 # Values come from the .env file next to this file. See .env.example.

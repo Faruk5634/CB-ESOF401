@@ -68,7 +68,7 @@ git checkout main
 Copy-Item .env.example .env
 ```
 
-> Keep the folder name `CB-ESOF401`. Compose derives the project name `cb-esof401` from it and the Alloy log discovery filter depends on that name. If you must use another folder, add `-p cb-esof401` to **every** `docker compose` command.
+> The Compose project name is fixed to `cb-esof401` by `name:` in `docker-compose.yml`, so the folder name (clone or ZIP download) does not matter under normal defaults. Alloy's log discovery filter requires exactly this name. An explicit `-p` option or a `COMPOSE_PROJECT_NAME` variable would override it and Alloy would collect no logs, so do not use them with another name.
 
 ### Secure `.env` setup
 
@@ -264,7 +264,9 @@ docker compose up -d           # recreates and starts (add --build after backend
 - Local demonstration only: no TLS, no high availability, no automatic production deployment, no Alertmanager notifications.
 - Loki is a single instance with local filesystem storage on a Docker volume.
 - The React frontend is **not** part of the Compose deployment (only the backend and its supporting services are containerized).
-- Not demonstrated live: an HTTP 500, an ERROR-level log, or a firing `HighErrorRate` alert. `HighErrorRate` was tested only with synthetic `promtool` data. `BackendDown` was demonstrated manually by stopping the backend.
+- Not demonstrated live: an HTTP 500, an ERROR-level log in Loki, or a firing `HighErrorRate` alert. INFO and WARN logs were verified live in Loki. ERROR logging (`RecoveryEmailService`, delivery failure, exception type only) was verified only by an isolated automated test (1 test, 0 failures, Java 17.0.19). The rebuilt backend was started alone (`docker compose up -d --build --no-deps backend`, build 46.6 s); health was UP, the Prometheus target was UP, a short traffic run gave 4 successful, 1 expected 401 and 0 unexpected errors, and the new INFO and WARN logs with `student_id` appeared in Loki. The full test suite has not been rerun since this change (25 tests expected, pending CI). `HighErrorRate` was tested only with synthetic `promtool` data. `BackendDown` was demonstrated manually by stopping the backend.
+- Loki's `/ready` once returned HTTP 503 and later returned `ready` without any intervention (cause unknown). Alloy once logged a batch of older entries rejected by Loki ("entry too far behind", HTTP 400) and dropped it; why those entries were sent again was not established. Current log delivery was verified, but lossless log delivery is not claimed.
+- A complete fresh-clone runtime test was **not** performed. The fresh-clone check is configuration validation only, combined with the runtime evidence above.
 - The PowerShell and Bash generators were run live on Windows (PowerShell and Git Bash). Native Linux and macOS runs were not performed.
 - The first GHCR publish on `main` failed with `denied` and succeeded on re-run without any change; the exact cause is unknown. Anonymous pulling of the Public package was not independently verified.
 - Response-time values in the docs are single local observations, not benchmarks.

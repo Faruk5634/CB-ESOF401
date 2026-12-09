@@ -162,7 +162,19 @@ $u = Read-Host "Grafana user"; $p = Read-Host "Grafana password" -AsSecureString
 
 ### The Compose project name is part of the configuration
 
-The Alloy discovery filter matches `com.docker.compose.project=cb-esof401`. This name comes from the folder name. If the project is started from another folder name, Alloy finds no backend. Run it from `CB-ESOF401` or use `docker compose -p cb-esof401`.
+The Alloy discovery filter matches `com.docker.compose.project=cb-esof401`. The name used to come from the folder name, so a ZIP download with another folder name would give Alloy no backend. `docker-compose.yml` now sets `name: cb-esof401` explicitly, which removes that dependence under normal defaults. Explicit overrides (`-p`, `COMPOSE_PROJECT_NAME`) still change the name and would break the Alloy filter again.
+
+### ERROR logging was missing
+
+Only INFO and WARN were logged by the application. A swallowed SMTP failure in `RecoveryEmailService` had no log at all. I added one ERROR line that logs only the exception type, and tested it with an isolated unit test (1 test, 0 failures, 0 errors; message `errorType=MailSendException`). I then rebuilt only the backend (46.6 s); health, Prometheus and a short traffic run were fine and new INFO/WARN logs reached Loki. Lesson: a failure that is caught and turned into a return value should still leave one safe log line. I did not trigger a live ERROR, so there is no Loki evidence for it. The full test suite was not rerun locally (25 tests expected, pending CI).
+
+### Temporary Loki 503 and a rejected log batch
+
+After the backend rebuild, the first Loki `/ready` check returned HTTP 503. A later check returned `ready` without any restart, configuration change or other action, so I do not know the cause. Alloy had also logged a batch that Loki rejected with HTTP 400 "entry too far behind"; Alloy reported dropping that batch. I did not establish why old entries were submitted again. Current delivery was confirmed (INFO and WARN with `student_id=20222022425` at 14:28:24 local time), but I cannot claim that no log lines are ever lost. **Lesson:** a green check after a red one is not an explanation; write down what is unknown.
+
+### Fresh-clone verification method
+
+I chose configuration validation of a fresh clone plus the runtime evidence above. I did not run a second stack, because the fixed project name and Alloy filter would need changes that make it a different configuration. A complete fresh-clone runtime test was therefore **not** performed.
 
 ### Verified manually by me
 
@@ -172,7 +184,7 @@ The Alloy discovery filter matches `com.docker.compose.project=cb-esof401`. This
 - The datasource reload API loaded Loki without restarting Grafana; Prometheus stayed the default datasource.
 - After 3 failed logins with fictional credentials, real backend JSON logs appeared in Grafana Explore. `|= "Login failed"` and `level="WARN"` worked, and `student_id` was visible in the original JSON line.
 - Loki label values: `service` → `backend`, `job` → `classbridge`, so no other container was collected.
-- ERROR-level logs were not demonstrated.
+- ERROR-level logs were not demonstrated live in Loki. ERROR logging was added later in `RecoveryEmailService` and verified only by an isolated automated test; the rebuilt backend was then checked in the running stack (INFO and WARN in Loki only).
 - All Step d evidence screenshots (20–28) were captured.
 
 ## 8. Step e – GitHub Actions

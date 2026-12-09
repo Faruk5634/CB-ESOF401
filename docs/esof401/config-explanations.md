@@ -72,7 +72,21 @@ Example line:
 - The password and the JWT token are never logged. The username is logged only on failure (approved in the plan).
 - `{}` placeholders (SLF4J) build the message only when the level is enabled.
 - The HTTP responses (401 / 200 + token) are unchanged.
-- ERROR-level lines already come from Spring and Tomcat when a request throws an unhandled exception (with `stack_trace` in the JSON).
+- ERROR-level lines also come from Spring and Tomcat when a request throws an unhandled exception (with `stack_trace` in the JSON).
+
+**ERROR logging (`RecoveryEmailService`).** The existing `catch` block in `send()` swallowed every failure of the SMTP send and returned `false`, so a delivery failure left no log line at all (the caller then answers HTTP 503). One line was added there:
+
+```java
+log.error("Recovery e-mail delivery failed: errorType={}", exception.getClass().getSimpleName());
+```
+
+- **Why ERROR:** SMTP is configured but the server could not deliver the e-mail. This is an unexpected server-side or infrastructure failure, not a user mistake. Wrong passwords (401) stay WARN; validation and authorization errors are not logged as ERROR.
+- **Why only the exception type:** exception messages and stack traces from mail libraries can contain the SMTP host, user name or the recipient address. The line logs just the class name (for example `MailSendException`); no recipient, code, password, token or SMTP setting. The exception is not passed as a throwable.
+- Behavior is unchanged: the method still returns `false` and the HTTP responses are the same. No other controller or service was changed.
+- **Verification:** `RecoveryEmailServiceLoggingTests` (plain unit test, mocked mail sender, fictional data, Logback `ListAppender` detached afterwards, no Spring context, database or SMTP) passed on 2026-12-09 (Amazon Corretto 17.0.19): 1 test, 0 failures, 0 errors, 0 skipped, BUILD SUCCESS, test time 1.340 s, Maven total 8.218 s. Observed message: `Recovery e-mail delivery failed: errorType=MailSendException`. Command: `./mvnw --batch-mode -Dtest=RecoveryEmailServiceLoggingTests test` (Java 17). It checks that `send` returns false, exactly one ERROR event is logged, it contains `errorType=MailSendException`, and it contains neither the recipient, the code nor the exception message.
+- **Runtime check (2026-12-09):** `docker compose up -d --build --no-deps backend` rebuilt and recreated only the backend (Docker build 18/18 steps, 46.6 s, Maven package step 42.0 s, dependency layer cached). Six services were running, five healthy; `/health` returned UP and the Prometheus target was UP. Regression run `.\scripts\generate-traffic.ps1 -Rounds 1 -DelaySeconds 0 -FailedLogins 1`: 4 successful (login, profile and schools returned 200), 1 expected 401, 0 unexpected errors. In Grafana Explore the recreated backend's logs appeared: INFO `Login succeeded` at 14:28:24.609 and WARN `Login failed` at 14:28:24.848 (local time), both with `student_id=20222022425`. Evidence screenshots 48–51 are kept outside the repository.
+- **Observed limitations:** the first Loki `/ready` check returned HTTP 503 and a later check returned `ready` with no restart or change (cause unknown). Alloy logs showed an earlier batch rejected by Loki with HTTP 400 "entry too far behind"; Alloy reported dropping it, and why the old entries were submitted again was not established. A scan of the last 500 Loki lines found no WARN or ERROR messages. No lossless delivery is claimed.
+- **Not done:** the full test suite was not rerun (25 tests expected, pending CI), and there is no live ERROR demonstration in Loki. Compose passes no `MAIL_*` variables, so this code path cannot be reached without configuring SMTP, which was deliberately not done.
 
 ### `backend/src/test/java/com/classbridge/ObservabilityEndpointsTests.java`
 
@@ -534,9 +548,9 @@ An Alloy config is a chain of *components*. Each one has a name (e.g. `discovery
 4. **`loki.process`** – `stage.json` reads the field `level` from the JSON line; `stage.labels` turns it into the label `level`. The log line itself is not changed, so `message`, `@timestamp`, `student_id` etc. stay visible. A non-JSON line (e.g. a startup banner) is **not** dropped; it is sent without a `level` label.
 5. **`loki.write`** – sends the lines to `http://loki:3100/loki/api/v1/push`. If Loki is not ready yet, it retries.
 
-**Compose project and service labels.** Docker Compose puts labels on every container it creates. I checked the running backend: `com.docker.compose.project = cb-esof401` (from the folder name) and `com.docker.compose.service = backend`. These stay the same when the container is recreated, unlike the container ID. So filtering on them only matches *our* backend, not Postgres, Grafana, Prometheus, Loki, Alloy or other projects.
+**Compose project and service labels.** Docker Compose puts labels on every container it creates. I checked the running backend: `com.docker.compose.project = cb-esof401` and `com.docker.compose.service = backend`. These stay the same when the container is recreated, unlike the container ID. So filtering on them only matches *our* backend, not Postgres, Grafana, Prometheus, Loki, Alloy or other projects.
 
-**Keep the project name `cb-esof401`.** The Compose file has no `name:`, so Compose takes the project name from the folder (`CB-ESOF401` → `cb-esof401`). The Alloy filter depends on this exact name. To reproduce the setup, run Compose from a folder named `CB-ESOF401`, or pass the name explicitly: `docker compose -p cb-esof401 up -d`. With a different project name Alloy would find no backend and collect no logs.
+**Keep the project name `cb-esof401`.** `docker-compose.yml` now starts with the top-level property `name: cb-esof401`. Before, the name came from the folder (`CB-ESOF401` → `cb-esof401`), so a ZIP download (for example `CB-ESOF401-main`) would silently give Alloy no backend to collect. With the explicit name the project is `cb-esof401` under normal defaults, whatever the clone or ZIP folder is called. Explicit overrides still win: `docker compose -p <name>` and the `COMPOSE_PROJECT_NAME` environment variable change the project name, and then Alloy would find no backend because its filter requires exactly `cb-esof401`. The value matches the project that was already running, so container, network and volume names (`cb-esof401-<service>-1`, `cb-esof401_default`, `cb-esof401_<volume>`) stay the same.
 
 **No Docker JSON wrapper stage.** With Docker's `json-file` log driver, log files on disk wrap each line as `{"log":"…","stream":"stdout","time":"…"}`. Alloy does not read those files; it uses the Docker API, which returns the original line. (The backend uses the `local` log driver, which the API also supports.) So the first stage can parse the application's JSON directly. An offline test confirmed this pipeline (see verification).
 
@@ -632,7 +646,7 @@ These automated checks validate the **configuration only**. The runtime behaviou
 | Loki label values | `service` → `backend`, `job` → `classbridge` (no other containers collected) |
 | Evidence | Screenshots 20–28 captured |
 
-Only INFO and WARN logs were seen. **ERROR-level logs were not demonstrated**; no failure was caused on purpose.
+INFO and WARN logs were verified live in Loki. No live ERROR-level Loki demonstration was performed; no failure was caused on purpose. ERROR logging is verified only by an isolated automated test (see the ERROR logging section).
 
 ### Step d limitations (still valid)
 
@@ -641,7 +655,7 @@ Only INFO and WARN logs were seen. **ERROR-level logs were not demonstrated**; n
 - Loki is a single-instance local educational deployment, not a highly available cluster.
 - Loki has no Docker healthcheck (distroless image without shell, `wget` or `curl`); readiness is checked manually through the Grafana container.
 - Alloy's saved positions help it resume reading, but do not guarantee exactly-once delivery.
-- The Alloy filter needs the Compose project name `cb-esof401` (see above).
+- The Alloy filter needs the Compose project name `cb-esof401`. `docker-compose.yml` now sets `name: cb-esof401` explicitly (see above).
 
 ## Step e – GitHub Actions CI and GHCR publishing
 
@@ -887,7 +901,7 @@ Unexpected errors        : 0
 | `{job="classbridge", service="backend", level="WARN"} \|= "Login failed"` | 7 WARN logs; they show the fictional username `traffic-demo-nobody` |
 | `{job="classbridge", service="backend"} \| json \| student_id="20222022425"` | 20 logs (13 INFO, 7 WARN); JSON fields `timestamp`, `level`, `message`, `student_id` |
 
-**Not demonstrated:** the scripts send no HTTP 500 and cause no ERROR log, so there was **no** live 5xx, ERROR log or `HighErrorRate` alert demonstration.
+**Not demonstrated live:** the scripts send no HTTP 500 and cause no ERROR log, so there was **no** live 5xx, live ERROR log or `HighErrorRate` alert demonstration. ERROR logging itself is covered by an isolated automated test (see the ERROR logging section).
 
 **Remaining limitations:** no native Linux/macOS run; PowerShell exit code not captured; response time is not a benchmark.
 

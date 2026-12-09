@@ -64,7 +64,7 @@ flowchart LR
 - **Ports.** Only the backend is published on all interfaces (`8080:8080`). Prometheus (9090), Grafana (3000) and the Alloy UI (12345) are published on `127.0.0.1` only, so they work from this computer but not from the network. PostgreSQL (5432) and Loki (3100) have no published host ports and are intended to be used through the Compose network only.
 - **Volumes.** Six named volumes keep data when containers are removed: `postgres-data` (database), `attachments` (uploaded files), `prometheus-data`, `grafana-data`, `loki-data`, `alloy-data` (Alloy's read positions).
 - **Docker socket.** Alloy needs the socket to find and read container logs. `:ro` only stops changes to the socket file; the Docker API behind it is still powerful, so this access counts as privileged. Alloy runs as a non-root user with group `0` to be able to open the socket on Docker Desktop.
-- **Project name.** Alloy's filter matches the Compose label `com.docker.compose.project=cb-esof401`, so the stack must run under that project name.
+- **Project name.** `docker-compose.yml` sets `name: cb-esof401`, and Alloy's filter matches the Compose label `com.docker.compose.project=cb-esof401`. Under normal defaults the name no longer depends on the clone or ZIP folder name. An explicit `-p` option or `COMPOSE_PROJECT_NAME` would override it, and Alloy would then find no backend.
 - **Not shown.** The React frontend is not part of this Compose deployment.
 
 ## 2. GitHub Actions workflow
