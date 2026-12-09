@@ -642,3 +642,94 @@ Only INFO and WARN logs were seen. **ERROR-level logs were not demonstrated**; n
 - Loki has no Docker healthcheck (distroless image without shell, `wget` or `curl`); readiness is checked manually through the Grafana container.
 - Alloy's saved positions help it resume reading, but do not guarantee exactly-once delivery.
 - The Alloy filter needs the Compose project name `cb-esof401` (see above).
+
+## Step e – GitHub Actions CI and GHCR publishing
+
+File: `.github/workflows/ci.yml`. **Status: configured and checked locally only. It has not run on GitHub yet.**
+
+### Basic ideas
+
+- **Continuous integration (CI):** every push or pull request automatically compiles the code and runs all tests on a clean machine. Broken code is found early.
+- **Continuous delivery:** after CI passes, a ready-to-run artifact (here a Docker image) is built and stored automatically. A human still decides when it goes live.
+- **Continuous deployment:** the new version is also started on a live server automatically. **This project does NOT do that**; it has no live server, so the pipeline stops at delivery of the image to GHCR.
+- **Workflow:** one YAML file in `.github/workflows/`. **Trigger** (`on:`) = what starts it. **Job** = a group of steps on one **runner** (a fresh GitHub-hosted Ubuntu VM). **Step** = one action (`uses:`) or one shell command (`run:`). Jobs run in parallel unless `needs:` orders them.
+
+### Triggers
+
+| Trigger | Meaning |
+|---|---|
+| `push` to `esof401-deploy`, `main` | run on every push to these branches |
+| `pull_request` to `main` | run for PRs. I use the ordinary event, not `pull_request_target`, because the latter runs with repository secrets and write rights on code from a fork. |
+| `workflow_dispatch` | manual "Run workflow" button |
+
+### The three jobs
+
+`build-and-test` → `docker-package` → `publish-ghcr`. `needs:` makes each job start only if the previous one succeeded. A failed test turns job 1 red, and jobs 2 and 3 are skipped.
+
+1. **Build and Test**
+   - `services: postgres` starts a temporary `postgres:17` container next to the job. It is deleted when the job ends. `options: --health-cmd "pg_isready ..."` makes the job wait until the database accepts connections. The job runs directly on the runner (not in a container), so the database is reached at `localhost:5432` via `ports: 5432:5432`.
+   - `actions/setup-java` with `distribution: temurin`, `java-version: '17'` installs Java 17 (same as the project). `cache: maven` stores `~/.m2` between runs, keyed by a hash of `pom.xml`, so dependencies are not downloaded every time (**dependency caching**).
+   - `chmod +x mvnw`: Git stores `backend/mvnw` as mode `100644` (not executable), so Linux would answer "Permission denied". (`.gitattributes` already forces LF line endings for `mvnw`, so CRLF is not a problem.)
+   - `./mvnw --batch-mode clean verify`: the **Maven Wrapper** downloads the exact Maven version from `maven-wrapper.properties`, so CI needs no separate Maven install. `clean` deletes old output, `verify` compiles and runs all tests. `--batch-mode` gives plain logs without progress bars. If compilation or any test fails, Maven returns a non-zero exit code and the step and the job fail. Nothing is skipped (no `-DskipTests`).
+   - Flyway runs by itself when the Spring Boot test context starts, using `DB_URL`, so the migrations are tested against the empty CI database too.
+   - `actions/upload-artifact` with `if: always()` stores `target/surefire-reports/` even when tests failed. The reports only contain output of tests that use the public CI values.
+2. **Docker Package:** `docker build backend` with the existing multi-stage `backend/Dockerfile` (the build stage skips tests because job 1 already ran them). Nothing is pushed. No secrets and no `--build-arg` are used.
+3. **Publish to GHCR:** only runs when `github.event_name == 'push' && github.ref == 'refs/heads/main'`. It builds the same Dockerfile with the same context and pushes it.
+
+**Why the image is built twice on `main`:** job 2 cannot publish, because permissions are set per job, and job 2 must not have `packages: write` (it also runs for pull requests). The simplest safe alternative would be passing the image between jobs as a tar artifact, which needs more lines. I chose two plain builds; the cost is about one extra minute on `main` pushes.
+
+### Environment variables the tests need
+
+Found by reading the code, not guessed:
+
+| Variable | Read in | Value in CI |
+|---|---|---|
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | `application.properties` | local CI Postgres |
+| `JWT_SECRET` | `SecurityConfig` – must be valid Base64 and decode to ≥ 32 bytes | Base64 of a public 47-character test string |
+| `CLASSBRIDGE_ATTACHMENT_STORAGE_DIR` | `AttachmentStorageService` (creates the folder) | `${{ runner.temp }}/attachments` |
+| `BOOTSTRAP_SUPERADMIN_*` | `SuperadminBootstrap` | not set; it then skips creation and no test needs it |
+
+`STUDENT_ID` is not needed (logback falls back to `unknown`). Only two test classes load the Spring context (`ClassBridgeApiApplicationTests`, `ObservabilityEndpointsTests`); they need the database and `JWT_SECRET`. The other test classes are plain unit tests.
+
+### Public CI values vs real secrets
+
+The CI database exists for a few minutes on a throw-away VM and holds no real data. Its password and the test `JWT_SECRET` are written in the public workflow file on purpose. They protect nothing, so they are not secrets. My real `.env` values (real database password, real `JWT_SECRET`) are never put in the workflow, never added to GitHub, and never needed by CI, because CI does not deploy anywhere. If a real secret were needed, it would go into GitHub *Secrets*, never into the YAML.
+
+### Permissions, token and pinning
+
+- `permissions: contents: read` at the top: every job can only read the repository. This is **least privilege**.
+- Only `publish-ghcr` adds `packages: write`. The build and test job has no write rights, so a malicious dependency or test could not push images.
+- `secrets.GITHUB_TOKEN` is created automatically for each run and expires when the run ends. No Personal Access Token is created or stored. It is passed only to `docker login` through `--password-stdin`, so it is not visible in the command line.
+- `persist-credentials: false` in `actions/checkout`: the token is not left in `.git/config` for later steps.
+- **SHA pinning:** `uses: actions/checkout@3d3c42e5…  # v7.0.1`. A tag such as `v7` can be moved by whoever controls the action repository; a full commit SHA cannot. The comment says which release the SHA belongs to. I checked each SHA against the tag in the official `actions/*` repositories (see below).
+
+| Action | Release | Commit SHA |
+|---|---|---|
+| `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
+| `actions/setup-java` | v6.3.0 | `d1374f8ac74474200d16ef8ecee22c7ae7a51880` |
+| `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
+
+Sources: the latest-release records at `api.github.com/repos/actions/<name>/releases/latest` and `git ls-remote` of the tag in `github.com/actions/<name>`; both gave the same SHA. I used the plain `docker` command instead of `docker/*` actions, so there are fewer third-party actions to trust.
+
+### GHCR and tags
+
+GHCR (`ghcr.io`) is GitHub's container registry. Image: `ghcr.io/faruk5634/cb-esof401` (`${GITHUB_REPOSITORY,,}` makes it lowercase, which GHCR requires). Two tags are pushed:
+
+- `latest`: moves to the newest `main` build.
+- `<full commit SHA>`: never changes, so one exact build can be found and started again.
+
+The label `org.opencontainers.image.source` links the package to the repository on GitHub. A new package is private by default, even for a public repository. I will check visibility by hand (see the final instructions of Step e); it is not changed automatically.
+
+### Why publishing is limited to `main` pushes
+
+Pull requests and feature branches may contain unreviewed code, and `latest` should always mean "reviewed and merged". Manual runs (`workflow_dispatch`) are excluded so nobody publishes an arbitrary branch by accident.
+
+### Step e checks done locally
+
+- YAML parsed (SnakeYAML from the local Maven cache): triggers, `permissions`, `needs` and the `if:` condition are as described above.
+- All three action SHAs compared against the official repositories.
+- Searched the workflow: no `pull_request_target`, no `.env`, the only secret reference is `secrets.GITHUB_TOKEN`.
+
+### Not yet verified (needs GitHub)
+
+The workflow run itself, the Postgres service container, the Maven cache, the artifact upload, the GHCR push and the package visibility.

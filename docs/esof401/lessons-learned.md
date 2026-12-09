@@ -174,3 +174,17 @@ The Alloy discovery filter matches `com.docker.compose.project=cb-esof401`. This
 - Loki label values: `service` → `backend`, `job` → `classbridge`, so no other container was collected.
 - ERROR-level logs were not demonstrated.
 - All Step d evidence screenshots (20–28) were captured.
+
+## 8. Step e – GitHub Actions
+
+### `mvnw` is not executable in Git
+
+`git ls-files -s backend/mvnw` shows mode `100644`. On Windows this is invisible, but an Ubuntu runner would fail with "Permission denied". `.gitattributes` already keeps LF line endings for `mvnw`, so only the executable bit was a problem. **Fix:** one workflow step, `chmod +x mvnw`, before running it. No repository files were changed.
+
+### The test environment had to be read from the code
+
+`contextLoads` needs a database and a Base64 `JWT_SECRET` of at least 32 bytes (`SecurityConfig`). A plain-text secret would fail at startup. I generated a public test value and checked its length (47 bytes).
+
+### No local tools to run the workflow
+
+Docker Desktop was not running, and neither Python, `actionlint` nor `gh` were installed, so I could not run the tests against a temporary Postgres or build the image locally in this step. I validated the YAML with SnakeYAML from the Maven cache instead. The real result is only known after the first run on GitHub.
