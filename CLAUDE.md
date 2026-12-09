@@ -7,7 +7,7 @@ This folder is a separate copy of my ClassBridge project. I use it only for my E
 - Work only on branch `esof401-deploy`. Never commit to `main`.
 - Never run `git push`. Give me the exact git commands and I will run them myself.
 - Do not change business logic or remove features. Only add deployment and observability pieces.
-- The assignment files and the approved plan are in `assignment/`. Read `assignment/plan.md` first.
+- Private assignment materials and the approved plan are stored locally in the ignored `assignment/` directory. If available, read `assignment/plan.md` first. Never commit this directory. If the plan is missing, ask the user.
 - Never commit, print or log secrets (passwords, tokens, `JWT_SECRET`, `.env`). Use environment variables and `.env.example`.
 - Ask me before any destructive command (`docker compose down -v`, `git reset --hard`, deleting files).
 - Do not install plugins, skills or tools without asking me first.
